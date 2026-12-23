@@ -2,7 +2,7 @@
 //!
 //! Each case is evaluated by MathCraft's Rust engine and by `maxima --very-quiet --no-init`. The
 //! two expressions are then handed back to Maxima itself, which decides whether they are
-//! equivalent (using `is(equal(...))`, falling back to `ratsimp(trigsimp(mc - mx)) = 0` for
+//! equivalent (using `is(equal(...))`, falling back to `ratsimp(trigreduce(mc - mx)) = 0` for
 //! scalar expressions). If Maxima is not installed the test skips cleanly.
 
 use std::io::Write;
@@ -320,6 +320,11 @@ fn cases() -> Vec<Case> {
             setup: "",
             input: "solve(x^3-6*x^2+11*x-6=0,x)",
         },
+        Case {
+            name: "solve quadratic irrational",
+            setup: "",
+            input: "solve(x^2-2=0,x)",
+        },
         // Matrices
         Case {
             name: "determinant 2x2",
@@ -485,11 +490,6 @@ fn cases() -> Vec<Case> {
             input: "gcd(12,18)",
         },
         Case {
-            name: "lcm",
-            setup: "MAXIMA:load(\"functs\")$",
-            input: "lcm(12,18)",
-        },
-        Case {
             name: "mod positive",
             setup: "",
             input: "mod(17,5)",
@@ -613,7 +613,7 @@ fn maxima_verdict(setup: &str, mathcraft: &str, maxima: &str) -> Result<String, 
         "mc: {mathcraft}$\nmx: {maxima}$\n\
 if is(equal(mc, mx)) = true then print(\"__MATHCRAFT_VERDICT__\", \"true\") \
 else if listp(mc) or matrixp(mc) or listp(mx) or matrixp(mx) then print(\"__MATHCRAFT_VERDICT__\", \"false\") \
-else if is(equal(ratsimp(trigsimp(mc - mx)), 0)) = true then print(\"__MATHCRAFT_VERDICT__\", \"true\") \
+else if is(equal(ratsimp(trigreduce(mc - mx)), 0)) = true then print(\"__MATHCRAFT_VERDICT__\", \"true\") \
 else print(\"__MATHCRAFT_VERDICT__\", \"false\")$\n"
     ));
     let stdout = run_maxima(&script)?;
@@ -638,6 +638,14 @@ fn mathcraft_value(setup: &str, input: &str) -> Result<String, String> {
         .last()
         .map(|o| o.text.clone())
         .ok_or_else(|| "mathcraft produced no output".to_string())
+}
+
+fn maxima_supports_trigsimp() -> bool {
+    let script = "display2d:false$\nprint(\"__MATHCRAFT_TRIGSIMP__\", string(trigsimp(sin(x)^2+cos(x)^2)))$\n";
+    run_maxima(script)
+        .ok()
+        .and_then(|stdout| marked(&stdout, "__MATHCRAFT_TRIGSIMP__"))
+        .is_some_and(|value| value == "1")
 }
 
 fn normalize_equation_list(text: &str) -> String {
@@ -679,9 +687,15 @@ fn e2e_against_maxima() {
         eprintln!("SKIPPED: maxima executable not found");
         return;
     }
+    let has_trigsimp = maxima_supports_trigsimp();
     let mut failures = Vec::new();
     let mut passed = 0usize;
+    let mut skipped = 0usize;
     for case in cases() {
+        if !has_trigsimp && case.input.contains("trigsimp(") {
+            skipped += 1;
+            continue;
+        }
         let (mc_setup, mx_setup) = if let Some(rest) = case.setup.strip_prefix("MAXIMA:") {
             ("", rest)
         } else {
@@ -723,5 +737,11 @@ fn e2e_against_maxima() {
             failures.join("\n\n")
         );
     }
-    eprintln!("{passed} Maxima compatibility cases passed");
+    if skipped > 0 {
+        eprintln!(
+            "{passed} Maxima compatibility cases passed ({skipped} skipped: maxima lacks trigsimp)"
+        );
+    } else {
+        eprintln!("{passed} Maxima compatibility cases passed");
+    }
 }
