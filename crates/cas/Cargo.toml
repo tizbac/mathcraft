@@ -8,3 +8,10 @@ publish = false
 
 [lib]
 name = "mathcraft_cas"
+
+[features]
+default = []
+serde = ["dep:serde"]
+
+[dependencies]
+serde = { workspace = true, features = ["derive"], optional = true }

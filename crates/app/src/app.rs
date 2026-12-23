@@ -34,21 +34,22 @@ use crate::prefs::Prefs;
 
 #[derive(Clone)]
 #[allow(dead_code)]
-struct Palette {
-    background: Color32,
-    panel: Color32,
-    raised: Color32,
-    sunken: Color32,
-    text: Color32,
-    muted: Color32,
-    faint: Color32,
-    accent: Color32,
-    on_accent: Color32,
-    border: Color32,
-    divider: Color32,
-    error: Color32,
-    success: Color32,
-    selection: Color32,
+pub(crate) struct Palette {
+    pub(crate) background: Color32,
+    pub(crate) panel: Color32,
+    pub(crate) raised: Color32,
+    pub(crate) sunken: Color32,
+    pub(crate) text: Color32,
+    pub(crate) muted: Color32,
+    pub(crate) faint: Color32,
+    pub(crate) accent: Color32,
+    pub(crate) on_accent: Color32,
+    pub(crate) border: Color32,
+    pub(crate) divider: Color32,
+    pub(crate) error: Color32,
+    pub(crate) success: Color32,
+    pub(crate) selection: Color32,
+    pub(crate) warn: Color32,
 }
 
 fn rgba(c: craft::theme::Rgba) -> Color32 {
@@ -72,6 +73,7 @@ impl Palette {
             error: rgba(tokens.color.status.bad.text),
             success: rgba(tokens.color.status.good.text),
             selection: rgba(tokens.color.state.selected),
+            warn: rgba(tokens.color.status.warn.text),
         }
     }
 }
@@ -1022,6 +1024,21 @@ impl MathCraftApp {
                                                             .size(body_size * 0.9)
                                                             .color(palette.muted),
                                                     );
+                                                } else if out.kind == "plot2d" || out.kind == "plot3d" {
+                                                    if let Some(spec) = &out.plot {
+                                                        crate::plot::show(
+                                                            ui,
+                                                            spec,
+                                                            &format!("{cell_id}-{oi}"),
+                                                            palette,
+                                                        );
+                                                    } else {
+                                                        ui.label(
+                                                            RichText::new(out.text.clone())
+                                                                .size(body_size * 0.9)
+                                                                .color(palette.muted),
+                                                        );
+                                                    }
                                                 } else {
                                                     let _ = count;
                                                     math_render::formula(

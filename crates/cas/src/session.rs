@@ -9,8 +9,12 @@ use crate::ast::{Expr, eq, num, sym};
 use crate::calculus::{differentiate, factor as factor_expr, integrate, solve, substitute_expr};
 use crate::format::{latex, plain};
 use crate::parser::parse_program;
+use crate::plot::{
+    self, Curve2D, Curve3D, Plot2DData, Plot3DData, PlotPoint2D, PlotSpec,
+};
 use crate::simplify::{
-    expand, floatify, simplify, simplify_add, simplify_call, simplify_mul, simplify_pow,
+    expand, floatify, numeric_eval, simplify, simplify_add, simplify_call, simplify_mul,
+    simplify_pow,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -18,6 +22,7 @@ pub struct EvalOutput {
     pub latex: String,
     pub text: String,
     pub kind: String,
+    pub plot: Option<PlotSpec>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -37,6 +42,7 @@ pub struct Engine {
     functions: BTreeMap<String, (Vec<String>, Expr)>,
     last: Option<Expr>,
     call_depth: usize,
+    pending_plot: Option<PlotSpec>,
 }
 
 impl Default for Engine {
@@ -52,6 +58,7 @@ impl Engine {
             functions: BTreeMap::new(),
             last: None,
             call_depth: 0,
+            pending_plot: None,
         }
     }
 
@@ -60,6 +67,7 @@ impl Engine {
         self.functions.clear();
         self.last = None;
         self.call_depth = 0;
+        self.pending_plot = None;
     }
 
     pub fn functions(&self) -> &BTreeMap<String, (Vec<String>, Expr)> {
@@ -84,6 +92,28 @@ impl Engine {
         for statement in statements {
             match self.eval_expr(&statement.expr) {
                 Ok(value) => {
+                    if let Some(plot_spec) = self.pending_plot.take() {
+                        self.last = Some(value.clone());
+                        if !statement.suppress {
+                            let (kind, text) = match &plot_spec {
+                                PlotSpec::Plot2D(data) => (
+                                    "plot2d",
+                                    format!("[2D plot: {}]", data.title),
+                                ),
+                                PlotSpec::Plot3D(data) => (
+                                    "plot3d",
+                                    format!("[3D plot: {}]", data.title),
+                                ),
+                            };
+                            outputs.push(EvalOutput {
+                                latex: String::new(),
+                                text,
+                                kind: kind.to_string(),
+                                plot: Some(plot_spec),
+                            });
+                        }
+                        continue;
+                    }
                     self.last = Some(value.clone());
                     if !statement.suppress {
                         let is_status = matches!(&value, Expr::Sym(s) if s == "done");
@@ -95,10 +125,12 @@ impl Engine {
                             } else {
                                 "result".to_string()
                             },
+                            plot: None,
                         });
                     }
                 }
                 Err(error) => {
+                    self.pending_plot = None;
                     return EvalResponse {
                         outputs,
                         error: Some(error),
@@ -284,6 +316,136 @@ impl Engine {
                 Ok(eq(simplify(&a), simplify(&b)))
             }
         }
+    }
+
+    fn numeric_bound(&mut self, expr: &Expr) -> Result<f64, String> {
+        let value = self.eval_expr(expr)?;
+        numeric_eval(&value)
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| format!("plot: expected a finite numeric bound, got {}", plain(&value)))
+    }
+
+    fn parse_range_node(&mut self, node: &Expr) -> Result<(String, f64, f64), String> {
+        match node {
+            Expr::List(items) if items.len() == 3 => {
+                let var = match &items[0] {
+                    Expr::Sym(s) => s.clone(),
+                    _ => return Err("plot: range must look like [x, min, max]".to_string()),
+                };
+                let a = self.numeric_bound(&items[1])?;
+                let b = self.numeric_bound(&items[2])?;
+                if a == b {
+                    return Err("plot: range minimum and maximum must differ".to_string());
+                }
+                Ok((var, a, b))
+            }
+            _ => Err("plot: expected a range [variable, min, max]".to_string()),
+        }
+    }
+
+    fn parse_plot_range_at(
+        &mut self,
+        args: &[Expr],
+        at: usize,
+    ) -> Result<((String, f64, f64), usize), String> {
+        if at >= args.len() {
+            return Err("plot: missing plotting range".to_string());
+        }
+        if let Expr::List(items) = &args[at] {
+            if items.len() == 3 {
+                return Ok((self.parse_range_node(&args[at])?, at + 1));
+            }
+        }
+        if at + 2 < args.len() {
+            if let Expr::Sym(var) = &args[at] {
+                let a = self.numeric_bound(&args[at + 1])?;
+                let b = self.numeric_bound(&args[at + 2])?;
+                if a == b {
+                    return Err("plot: range minimum and maximum must differ".to_string());
+                }
+                return Ok(((var.clone(), a, b), at + 3));
+            }
+        }
+        Err("plot: expected a range [variable, min, max]".to_string())
+    }
+
+    fn plot_function_list(&self, input: &Expr) -> Result<Vec<Expr>, String> {
+        match input {
+            Expr::List(items) => {
+                if items.is_empty() {
+                    Err("plot: function list is empty".to_string())
+                } else {
+                    Ok(items.clone())
+                }
+            }
+            other => Ok(vec![other.clone()]),
+        }
+    }
+
+    fn plot_field(&mut self, input: &Expr) -> Result<(Expr, String, bool), String> {
+        let evaluated = self.eval_expr(input)?;
+        let label = plain(&evaluated);
+        let is_equation = matches!(&evaluated, Expr::Eq(_, _));
+        let field = match evaluated {
+            Expr::Eq(a, b) => simplify_add(vec![
+                *a,
+                simplify_mul(vec![num(-1), *b]),
+            ]),
+            other => other,
+        };
+        Ok((field, label, is_equation))
+    }
+
+    fn finalize_plot_2d(&mut self, mut data: Plot2DData) -> Result<Expr, String> {
+        if data.x_min > data.x_max {
+            std::mem::swap(&mut data.x_min, &mut data.x_max);
+        }
+        if let Some((lo, hi)) = plot::auto_bounds_x(&data) {
+            if data.x_min == data.x_max {
+                data.x_min = lo;
+                data.x_max = hi;
+            }
+        }
+        if let Some((lo, hi)) = plot::auto_bounds_y(&data) {
+            if data.y_min == data.y_max {
+                data.y_min = lo;
+                data.y_max = hi;
+            }
+        }
+        if data.y_min == data.y_max {
+            data.y_min -= 1.0;
+            data.y_max += 1.0;
+        }
+        if data.x_min == data.x_max {
+            data.x_min -= 1.0;
+            data.x_max += 1.0;
+        }
+        self.pending_plot = Some(PlotSpec::Plot2D(data));
+        Ok(sym("plot"))
+    }
+
+    fn finalize_plot_3d(&mut self, mut data: Plot3DData) -> Result<Expr, String> {
+        let bounds = plot::auto_bounds_3d(&data);
+        data.x_min = bounds.0;
+        data.x_max = bounds.1;
+        data.y_min = bounds.2;
+        data.y_max = bounds.3;
+        data.z_min = bounds.4;
+        data.z_max = bounds.5;
+        if data.x_min == data.x_max {
+            data.x_min -= 1.0;
+            data.x_max += 1.0;
+        }
+        if data.y_min == data.y_max {
+            data.y_min -= 1.0;
+            data.y_max += 1.0;
+        }
+        if data.z_min == data.z_max {
+            data.z_min -= 1.0;
+            data.z_max += 1.0;
+        }
+        self.pending_plot = Some(PlotSpec::Plot3D(data));
+        Ok(sym("plot"))
     }
 
     fn eval_call(&mut self, name: &str, args: &[Expr]) -> Result<Expr, String> {
@@ -800,6 +962,525 @@ impl Engine {
                     }
                 }
                 Ok(value)
+            }
+            "plot2d" | "plot" => {
+                if args.len() < 2 {
+                    return Err("plot2d: expected a function and a range".to_string());
+                }
+                let ((var, x_min, x_max), mut at) = self.parse_plot_range_at(args, 1)?;
+                let mut y_bounds: Option<(f64, f64)> = None;
+                if at < args.len() {
+                    if matches!(&args[at], Expr::List(_)) {
+                        let (_, y0, y1) = self.parse_range_node(&args[at])?;
+                        y_bounds = Some((y0.min(y1), y0.max(y1)));
+                        at += 1;
+                    } else {
+                        return Err("plot2d: unexpected extra arguments".to_string());
+                    }
+                }
+                if at != args.len() {
+                    return Err("plot2d: unexpected extra arguments".to_string());
+                }
+                let expressions = self.plot_function_list(&args[0])?;
+                let mut curves = Vec::new();
+                for item in expressions {
+                    let label = plain(&item);
+                    let expr = self.eval_expr(&item)?;
+                    let segments = plot::sample_curve_2d(&expr, &var, x_min, x_max);
+                    if segments.is_empty() {
+                        return Err(format!(
+                            "plot2d: {} has no finite values on [{}, {}]",
+                            label, x_min, x_max
+                        ));
+                    }
+                    curves.push(Curve2D { label, segments });
+                }
+                let title = curves
+                    .iter()
+                    .map(|c| format!("y = {}", c.label))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let (y_min, y_max) = y_bounds.unwrap_or((0.0, 0.0));
+                let data = Plot2DData {
+                    title,
+                    x_min,
+                    x_max,
+                    y_min,
+                    y_max,
+                    curves,
+                    contours: Vec::new(),
+                    points: Vec::new(),
+                };
+                self.finalize_plot_2d(data)
+            }
+            "plot3d" => {
+                if args.len() < 2 {
+                    return Err("plot3d: expected a function and two ranges".to_string());
+                }
+                let ((x_var, x_min, x_max), at) = self.parse_plot_range_at(args, 1)?;
+                let ((y_var, y_min, y_max), at) = self.parse_plot_range_at(args, at)?;
+                if at != args.len() {
+                    return Err("plot3d: unexpected extra arguments".to_string());
+                }
+                let expressions = self.plot_function_list(&args[0])?;
+                let mut meshes = Vec::new();
+                for item in expressions {
+                    let label = plain(&item);
+                    let expr = self.eval_expr(&item)?;
+                    let mut mesh =
+                        plot::sample_surface_3d(&expr, &x_var, &y_var, x_min, x_max, y_min, y_max, 52);
+                    if mesh.triangles.is_empty() {
+                        return Err(format!(
+                            "plot3d: {} has no finite surface on the given ranges",
+                            label
+                        ));
+                    }
+                    mesh.label = label;
+                    meshes.push(mesh);
+                }
+                let title = meshes
+                    .iter()
+                    .map(|m| format!("z = {}", m.label))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let data = Plot3DData {
+                    title,
+                    x_min,
+                    x_max,
+                    y_min,
+                    y_max,
+                    z_min: 0.0,
+                    z_max: 0.0,
+                    meshes,
+                    curves: Vec::new(),
+                    points: Vec::new(),
+                };
+                self.finalize_plot_3d(data)
+            }
+            "implicit_plot" | "plot_implicit" => {
+                if args.len() < 3 {
+                    return Err("implicit_plot: expected an equation and two ranges".to_string());
+                }
+                let ((x_var, x_min, x_max), at) = self.parse_plot_range_at(args, 1)?;
+                let ((y_var, y_min, y_max), at) = self.parse_plot_range_at(args, at)?;
+                if at != args.len() {
+                    return Err("implicit_plot: unexpected extra arguments".to_string());
+                }
+                let (field, label, is_equation) = self.plot_field(&args[0])?;
+                let contours = plot::sample_contours_2d(
+                    &field,
+                    &x_var,
+                    &y_var,
+                    x_min,
+                    x_max,
+                    y_min,
+                    y_max,
+                    120,
+                    Some(&[0.0]),
+                );
+                if contours.is_empty() {
+                    return Err(format!(
+                        "implicit_plot: no zero contour for {} in the given ranges",
+                        label
+                    ));
+                }
+                let title = if is_equation {
+                    label
+                } else {
+                    format!("{label} = 0")
+                };
+                let data = Plot2DData {
+                    title,
+                    x_min: x_min.min(x_max),
+                    x_max: x_min.max(x_max),
+                    y_min: y_min.min(y_max),
+                    y_max: y_min.max(y_max),
+                    curves: Vec::new(),
+                    contours,
+                    points: Vec::new(),
+                };
+                self.finalize_plot_2d(data)
+            }
+            "contour_plot" => {
+                if args.len() < 3 {
+                    return Err("contour_plot: expected an expression and two ranges".to_string());
+                }
+                let ((x_var, x_min, x_max), at) = self.parse_plot_range_at(args, 1)?;
+                let ((y_var, y_min, y_max), at) = self.parse_plot_range_at(args, at)?;
+                let mut levels: Option<Vec<f64>> = None;
+                let mut level_count = 8usize;
+                if at < args.len() {
+                    let value = self.eval_expr(&args[at])?;
+                    if let Some(count) = value.as_int() {
+                        if count < 2 || count > 40 {
+                            return Err("contour_plot: level count must be between 2 and 40".to_string());
+                        }
+                        level_count = count as usize;
+                    } else if let Expr::List(items) = value {
+                        let mut parsed = Vec::new();
+                        for item in items {
+                            let v = numeric_eval(&item)
+                                .filter(|v| v.is_finite())
+                                .ok_or_else(|| "contour_plot: levels must be numeric".to_string())?;
+                            parsed.push(v);
+                        }
+                        if parsed.is_empty() {
+                            return Err("contour_plot: empty level list".to_string());
+                        }
+                        levels = Some(parsed);
+                    } else {
+                        return Err("contour_plot: expected a level count or list of levels".to_string());
+                    }
+                    if at + 1 != args.len() {
+                        return Err("contour_plot: unexpected extra arguments".to_string());
+                    }
+                }
+                let (field, label, _) = self.plot_field(&args[0])?;
+                let contours = if let Some(levels) = levels {
+                    plot::sample_contours_2d(
+                        &field,
+                        &x_var,
+                        &y_var,
+                        x_min,
+                        x_max,
+                        y_min,
+                        y_max,
+                        120,
+                        Some(&levels),
+                    )
+                } else if level_count == 8 {
+                    plot::sample_contours_2d(
+                        &field,
+                        &x_var,
+                        &y_var,
+                        x_min,
+                        x_max,
+                        y_min,
+                        y_max,
+                        100,
+                        None,
+                    )
+                } else {
+                    {
+                        // Derive explicit levels from min/max of the field on a coarse grid.
+                        let mut lo = f64::INFINITY;
+                        let mut hi = f64::NEG_INFINITY;
+                        let px = 48usize;
+                        let py = 48usize;
+                        for j in 0..py {
+                            let y = y_min + (y_max - y_min) * j as f64 / (py - 1) as f64;
+                            for i in 0..px {
+                                let x = x_min + (x_max - x_min) * i as f64 / (px - 1) as f64;
+                                if let Some(v) = plot::sample_scalar_2(&field, &x_var, x, &y_var, y) {
+                                    lo = lo.min(v);
+                                    hi = hi.max(v);
+                                }
+                            }
+                        }
+                        if lo.is_finite() && hi.is_finite() && hi > lo {
+                            let levels: Vec<f64> = (1..=level_count)
+                                .map(|k| lo + (hi - lo) * k as f64 / (level_count + 1) as f64)
+                                .collect();
+                            plot::sample_contours_2d(
+                                &field,
+                                &x_var,
+                                &y_var,
+                                x_min,
+                                x_max,
+                                y_min,
+                                y_max,
+                                120,
+                                Some(&levels),
+                            )
+                        } else {
+                            plot::sample_contours_2d(
+                                &field,
+                                &x_var,
+                                &y_var,
+                                x_min,
+                                x_max,
+                                y_min,
+                                y_max,
+                                100,
+                                None,
+                            )
+                        }
+                    }
+                };
+                if contours.is_empty() {
+                    return Err(format!(
+                        "contour_plot: no contours for {} in the given ranges",
+                        label
+                    ));
+                }
+                let data = Plot2DData {
+                    title: format!("Contours of {}", label),
+                    x_min: x_min.min(x_max),
+                    x_max: x_min.max(x_max),
+                    y_min: y_min.min(y_max),
+                    y_max: y_min.max(y_max),
+                    curves: Vec::new(),
+                    contours,
+                    points: Vec::new(),
+                };
+                self.finalize_plot_2d(data)
+            }
+            "plot_solve" | "plot_roots" | "plot_solutions" => {
+                if args.len() < 2 {
+                    return Err("plot_solve: expected an equation and a variable".to_string());
+                }
+                let var = match &args[1] {
+                    Expr::Sym(s) => s.clone(),
+                    _ => return Err("plot_solve: second argument must be a variable".to_string()),
+                };
+                let (field, label, is_equation) = self.plot_field(&args[0])?;
+                let equation_label = if is_equation {
+                    label
+                } else {
+                    format!("{label} = 0")
+                };
+                let solved = solve(&field, &var)?;
+                let mut roots = Vec::new();
+                let solution_items = match &solved {
+                    Expr::List(items) => items.clone(),
+                    other => vec![other.clone()],
+                };
+                for item in solution_items {
+                    let root_expr = match item {
+                        Expr::Eq(_, rhs) => *rhs,
+                        other => other,
+                    };
+                    if let Some(v) = numeric_eval(&root_expr) {
+                        if v.is_finite() && v.abs() < 1e9 {
+                            roots.push(v);
+                        }
+                    }
+                }
+                let range: Option<(f64, f64)> = match args.len() {
+                    2 => None,
+                    3 => {
+                        let (_, a, b) = self.parse_range_node(&args[2])?;
+                        Some((a.min(b), a.max(b)))
+                    }
+                    4 => {
+                        let a = self.numeric_bound(&args[2])?;
+                        let b = self.numeric_bound(&args[3])?;
+                        Some((a.min(b), a.max(b)))
+                    }
+                    5 => {
+                        if !matches!(&args[2], Expr::Sym(_)) {
+                            return Err("plot_solve: expected a variable for the range".to_string());
+                        }
+                        let a = self.numeric_bound(&args[3])?;
+                        let b = self.numeric_bound(&args[4])?;
+                        Some((a.min(b), a.max(b)))
+                    }
+                    _ => return Err("plot_solve: unexpected number of arguments".to_string()),
+                };
+                let (x_min, x_max) = match range {
+                    Some((a, b)) => (a, b),
+                    None => {
+                        if roots.is_empty() {
+                            (-5.0, 5.0)
+                        } else {
+                            let lo = roots.iter().cloned().fold(f64::INFINITY, f64::min);
+                            let hi = roots.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+                            let pad = ((hi - lo) * 0.4).max(1.5);
+                            (lo - pad, hi + pad)
+                        }
+                    }
+                };
+                let segments = plot::sample_curve_2d(&field, &var, x_min, x_max);
+                let mut points = Vec::new();
+                for (_index, root) in roots.into_iter().enumerate() {
+                    if root >= x_min && root <= x_max {
+                        points.push(PlotPoint2D {
+                            x: root,
+                            y: 0.0,
+                            label: format!("{} = {:.4}", var, root),
+                        });
+                    }
+                }
+                if segments.is_empty() && points.is_empty() {
+                    return Err(format!("plot_solve: nothing to plot for {}", equation_label));
+                }
+                let curves = if segments.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![Curve2D {
+                        label: equation_label.clone(),
+                        segments,
+                    }]
+                };
+                let data = Plot2DData {
+                    title: format!("Solutions of {}", equation_label),
+                    x_min,
+                    x_max,
+                    y_min: 0.0,
+                    y_max: 0.0,
+                    curves,
+                    contours: Vec::new(),
+                    points,
+                };
+                self.finalize_plot_2d(data)
+            }
+            "parametric_plot" => {
+                let (fx_raw, fy_raw, var, t_min, t_max) = match args {
+                    [Expr::List(items), range] if items.len() == 2 => {
+                        let (var, a, b) = self.parse_range_node(range)?;
+                        (items[0].clone(), items[1].clone(), var, a, b)
+                    }
+                    [fx, fy, range] => {
+                        let (var, a, b) = self.parse_range_node(range)?;
+                        (fx.clone(), fy.clone(), var, a, b)
+                    }
+                    [fx, fy, Expr::Sym(var), a, b] => {
+                        let av = self.numeric_bound(a)?;
+                        let bv = self.numeric_bound(b)?;
+                        (fx.clone(), fy.clone(), var.clone(), av, bv)
+                    }
+                    _ => {
+                        return Err("parametric_plot: expected [f(t), g(t)], [t, a, b]".to_string());
+                    }
+                };
+                let fx = self.eval_expr(&fx_raw)?;
+                let fy = self.eval_expr(&fy_raw)?;
+                let segments = plot::sample_parametric_2d(&fx, &fy, &var, t_min, t_max);
+                if segments.is_empty() {
+                    return Err("parametric_plot: no finite curve values in the range".to_string());
+                }
+                let data = Plot2DData {
+                    title: format!(
+                        "({}) , ({})",
+                        plain(&fx_raw),
+                        plain(&fy_raw)
+                    ),
+                    x_min: 0.0,
+                    x_max: 0.0,
+                    y_min: 0.0,
+                    y_max: 0.0,
+                    curves: vec![Curve2D {
+                        label: "parametric curve".to_string(),
+                        segments,
+                    }],
+                    contours: Vec::new(),
+                    points: Vec::new(),
+                };
+                self.finalize_plot_2d(data)
+            }
+            "polar_plot" => {
+                let (expr_raw, var, t_min, t_max) = match args {
+                    [expr, range] => {
+                        let (var, a, b) = self.parse_range_node(range)?;
+                        (expr.clone(), var, a, b)
+                    }
+                    [expr, Expr::Sym(var), a, b] => {
+                        let av = self.numeric_bound(a)?;
+                        let bv = self.numeric_bound(b)?;
+                        (expr.clone(), var.clone(), av, bv)
+                    }
+                    _ => {
+                        return Err("polar_plot: expected an expression and [theta, a, b]".to_string());
+                    }
+                };
+                let expr = self.eval_expr(&expr_raw)?;
+                let segments = plot::sample_polar_2d(&expr, &var, t_min, t_max);
+                if segments.is_empty() {
+                    return Err("polar_plot: no finite values in the range".to_string());
+                }
+                let data = Plot2DData {
+                    title: format!("r = {}", plain(&expr_raw)),
+                    x_min: 0.0,
+                    x_max: 0.0,
+                    y_min: 0.0,
+                    y_max: 0.0,
+                    curves: vec![Curve2D {
+                        label: format!("r = {}", plain(&expr_raw)),
+                        segments,
+                    }],
+                    contours: Vec::new(),
+                    points: Vec::new(),
+                };
+                self.finalize_plot_2d(data)
+            }
+            "implicit_plot3d" | "plot_implicit3d" | "isosurface" => {
+                if args.len() < 4 {
+                    return Err("implicit_plot3d: expected an equation and three ranges".to_string());
+                }
+                let ((x_var, x_min, x_max), at) = self.parse_plot_range_at(args, 1)?;
+                let ((y_var, y_min, y_max), at) = self.parse_plot_range_at(args, at)?;
+                let ((z_var, z_min, z_max), at) = self.parse_plot_range_at(args, at)?;
+                if at != args.len() {
+                    return Err("implicit_plot3d: unexpected extra arguments".to_string());
+                }
+                let (field, label, is_equation) = self.plot_field(&args[0])?;
+                let mut mesh = plot::sample_implicit_3d(
+                    &field, &x_var, &y_var, &z_var, x_min, x_max, y_min, y_max, z_min, z_max, 22,
+                );
+                if mesh.triangles.is_empty() {
+                    return Err(format!(
+                        "implicit_plot3d: no surface found for {} in the given ranges",
+                        label
+                    ));
+                }
+                mesh.label = label.clone();
+                let title = if is_equation {
+                    label
+                } else {
+                    format!("{label} = 0")
+                };
+                let data = Plot3DData {
+                    title,
+                    x_min,
+                    x_max,
+                    y_min,
+                    y_max,
+                    z_min,
+                    z_max,
+                    meshes: vec![mesh],
+                    curves: Vec::new(),
+                    points: Vec::new(),
+                };
+                self.finalize_plot_3d(data)
+            }
+            "parametric_plot3d" => {
+                let (fx_raw, fy_raw, fz_raw, var, t_min, t_max) = match args {
+                    [Expr::List(items), range] if items.len() == 3 => {
+                        let (var, a, b) = self.parse_range_node(range)?;
+                        (items[0].clone(), items[1].clone(), items[2].clone(), var, a, b)
+                    }
+                    [Expr::List(items), Expr::Sym(var), a, b] if items.len() == 3 => {
+                        let av = self.numeric_bound(a)?;
+                        let bv = self.numeric_bound(b)?;
+                        (items[0].clone(), items[1].clone(), items[2].clone(), var.clone(), av, bv)
+                    }
+                    _ => {
+                        return Err("parametric_plot3d: expected [f(t), g(t), h(t)], [t, a, b]".to_string());
+                    }
+                };
+                let fx = self.eval_expr(&fx_raw)?;
+                let fy = self.eval_expr(&fy_raw)?;
+                let fz = self.eval_expr(&fz_raw)?;
+                let points = plot::sample_parametric_3d(&fx, &fy, &fz, &var, t_min, t_max);
+                if points.len() < 2 {
+                    return Err("parametric_plot3d: no finite curve values in the range".to_string());
+                }
+                let data = Plot3DData {
+                    title: format!("({}, {}, {})", plain(&fx_raw), plain(&fy_raw), plain(&fz_raw)),
+                    x_min: 0.0,
+                    x_max: 0.0,
+                    y_min: 0.0,
+                    y_max: 0.0,
+                    z_min: 0.0,
+                    z_max: 0.0,
+                    meshes: Vec::new(),
+                    curves: vec![Curve3D {
+                        label: "space curve".to_string(),
+                        points,
+                    }],
+                    points: Vec::new(),
+                };
+                self.finalize_plot_3d(data)
             }
             _ => {
                 if let Some((params, body)) = self.functions.get(name).cloned() {

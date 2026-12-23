@@ -96,7 +96,7 @@ fn int_expr((n, d): (i128, i128)) -> Expr {
     Expr::Num(n, d)
 }
 
-fn into_float(e: &Expr) -> Option<f64> {
+fn into_float_env(e: &Expr, vars: &[(&str, f64)]) -> Option<f64> {
     match e {
         Expr::Num(n, d) => {
             if *d == 0 {
@@ -106,28 +106,33 @@ fn into_float(e: &Expr) -> Option<f64> {
             }
         }
         Expr::Float(v) => Some(*v),
-        Expr::Sym(s) => match s.as_str() {
-            "%pi" | "pi" => Some(std::f64::consts::PI),
-            "%e" | "e" => Some(std::f64::consts::E),
-            _ => None,
-        },
+        Expr::Sym(s) => {
+            if let Some((_, v)) = vars.iter().find(|(name, _)| *name == s.as_str()) {
+                return Some(*v);
+            }
+            match s.as_str() {
+                "%pi" | "pi" => Some(std::f64::consts::PI),
+                "%e" | "e" => Some(std::f64::consts::E),
+                _ => None,
+            }
+        }
         Expr::Add(items) => {
             let mut sum = 0.0;
             for item in items {
-                sum += into_float(item)?;
+                sum += into_float_env(item, vars)?;
             }
             Some(sum)
         }
         Expr::Mul(items) => {
             let mut prod = 1.0;
             for item in items {
-                prod *= into_float(item)?;
+                prod *= into_float_env(item, vars)?;
             }
             Some(prod)
         }
         Expr::Pow(a, b) => {
-            let av = into_float(a)?;
-            let bv = into_float(b)?;
+            let av = into_float_env(a, vars)?;
+            let bv = into_float_env(b, vars)?;
             let v = av.powf(bv);
             if v.is_nan() { None } else { Some(v) }
         }
@@ -135,7 +140,7 @@ fn into_float(e: &Expr) -> Option<f64> {
             if args.len() != 1 {
                 return None;
             }
-            let x = into_float(&args[0])?;
+            let x = into_float_env(&args[0], vars)?;
             let v = match name.as_str() {
                 "sin" => x.sin(),
                 "cos" => x.cos(),
@@ -161,8 +166,17 @@ fn into_float(e: &Expr) -> Option<f64> {
     }
 }
 
+fn into_float(e: &Expr) -> Option<f64> {
+    into_float_env(e, &[])
+}
+
 pub fn numeric_eval(e: &Expr) -> Option<f64> {
-    into_float(e)
+    into_float_env(e, &[])
+}
+
+/// Numeric evaluation with variable bindings, used for plot sampling.
+pub fn numeric_eval_with(e: &Expr, vars: &[(&str, f64)]) -> Option<f64> {
+    into_float_env(e, vars)
 }
 
 fn split_rational_coeff(term: &Expr) -> Option<((i128, i128), Expr)> {

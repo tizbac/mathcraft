@@ -16,7 +16,7 @@ name = "mathcraft"
 path = "src/main.rs"
 
 [dependencies]
-mathcraft-cas = { workspace = true }
+mathcraft-cas = { workspace = true, features = ["serde"] }
 craft = { workspace = true, features = ["ui", "settings", "math", "web-host"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

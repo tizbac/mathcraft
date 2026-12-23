@@ -18,6 +18,7 @@ pub mod ast;
 pub mod calculus;
 pub mod format;
 pub mod parser;
+pub mod plot;
 pub mod session;
 pub mod simplify;
 

@@ -103,6 +103,7 @@ interfaces/mathcraft/
     src/calculus.rs     differentiation, integration, solving, factoring
     src/algebra.rs      rational combination, trig rewriting, limits, Taylor series
     src/format.rs       plain-text and LaTeX writers
+    src/plot.rs         plot sampling, contours, 3D meshes and implicit isosurfaces
     src/session.rs      evaluation session, variables, functions, matrix/list commands
     tests/e2e_maxima.rs end-to-end comparison against the maxima binary
   crates/app/           desktop notebook UI and math typesetter (shared library + native binary)
@@ -111,6 +112,7 @@ interfaces/mathcraft/
     src/app.rs          craft-ui shell, sidebar, notebook workspace, toolbar (native + wasm)
     src/math_render.rs  native KaTeX-like formula layout and Markdown renderer
     src/notebook.rs     notebook model, local/fs and localStorage libraries, import/export
+    src/plot.rs         interactive egui 2D/3D plot renderers
     src/prefs.rs        craft-settings preferences
   crates/web/           browser shell for Trunk/WebAssembly
   assets/app-icon/      app icon (SVG and generated PNG sizes)

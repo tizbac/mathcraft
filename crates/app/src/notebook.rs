@@ -38,6 +38,8 @@ pub struct StoredOutput {
     pub latex: String,
     pub text: String,
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plot: Option<mathcraft_cas::plot::PlotSpec>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -143,6 +145,7 @@ impl Notebook {
                 latex: o.latex,
                 text: o.text,
                 kind: o.kind,
+                plot: o.plot,
             })
             .collect();
         cell.error = response.error;
@@ -152,7 +155,7 @@ impl Notebook {
 pub fn export_notebook_text(notebook: &Notebook) -> Result<String, String> {
     let mut copy = notebook.clone();
     copy.path = None;
-    serde_json::to_string_pretty(&copy).map_err(|e| format!("could not encode notebook: {e}"))
+    serde_json::to_string(&copy).map_err(|e| format!("could not encode notebook: {e}"))
 }
 
 /// Parse a notebook document supplied by the Files host. Unlike an import,
@@ -241,7 +244,7 @@ pub fn save_notebook(notebook: &mut Notebook) -> Result<(), String> {
         fs::create_dir_all(parent)
             .map_err(|e| format!("could not create {}: {e}", parent.display()))?;
     }
-    let json = serde_json::to_string_pretty(notebook)
+    let json = serde_json::to_string(notebook)
         .map_err(|e| format!("could not encode notebook: {e}"))?;
     fs::write(&path, json).map_err(|e| format!("could not write {}: {e}", path.display()))
 }
@@ -479,6 +482,47 @@ A local-first symbolic notebook. Results are typeset live, and notebooks are sav
     add_input(&mut notebook, &mut seed, "taylor(sin(x), x, 0, 5);");
 
     notebook.cells.push(Cell::markdown(
+        "## Plotting\n\n\
+Plot several functions in one figure, equations implicitly, roots of equations, 3D surfaces and 3D implicit surfaces.\n\n\
+- `plot2d([sin(x), cos(x), x/4], [x, -6, 6])` multiple curves\n\
+- `implicit_plot(x^2 + y^2 = 4, [x, -3, 3], [y, -3, 3])` implicit equation\n\
+- `plot_solve(x^2 - 4 = 0, x, -4, 4)` curve with solution markers\n\
+- `contour_plot(x^2 - y^2, [x, -3, 3], [y, -3, 3], 7)` level curves\n\
+- `plot3d([sin(x)*cos(y), exp(-(x^2+y^2)/4)], [x, -3, 3], [y, -3, 3])` multiple surfaces\n\
+- `implicit_plot3d(x^2 + y^2 + z^2 = 4, [x, -3, 3], [y, -3, 3], [z, -3, 3])` 3D implicit surface",
+    ));
+    add_input(
+        &mut notebook,
+        &mut seed,
+        "plot2d([sin(x), cos(x), x/4], [x, -6, 6]);",
+    );
+    add_input(
+        &mut notebook,
+        &mut seed,
+        "implicit_plot(x^2 + y^2 = 4, [x, -3, 3], [y, -3, 3]);",
+    );
+    add_input(
+        &mut notebook,
+        &mut seed,
+        "plot_solve(x^2 - 4 = 0, x, -4, 4);",
+    );
+    add_input(
+        &mut notebook,
+        &mut seed,
+        "contour_plot(x^2 - y^2, [x, -3, 3], [y, -3, 3], 7);",
+    );
+    add_input(
+        &mut notebook,
+        &mut seed,
+        "plot3d([sin(x)*cos(y), exp(-(x^2+y^2)/4)], [x, -3, 3], [y, -3, 3]);",
+    );
+    add_input(
+        &mut notebook,
+        &mut seed,
+        "implicit_plot3d(x^2 + y^2 + z^2 = 4, [x, -3, 3], [y, -3, 3], [z, -3, 3]);",
+    );
+
+    notebook.cells.push(Cell::markdown(
         "### Tip\n\n\
 Press **Ctrl+Enter** in any input cell to run it. Use **Run all** to evaluate the notebook from top to bottom, \
 and **Restart kernel** to clear variable bindings.",
@@ -520,7 +564,7 @@ mod tests {
     fn notebook_roundtrips_through_json() {
         let mut notebook = welcome_notebook();
         notebook.title = "Saved & Loaded".to_string();
-        let json = serde_json::to_string_pretty(&notebook).unwrap();
+        let json = serde_json::to_string(&notebook).unwrap();
         let mut loaded: Notebook = serde_json::from_str(&json).unwrap();
         loaded.ensure_ids();
         assert_eq!(loaded.title, "Saved & Loaded");
