@@ -2,8 +2,8 @@
 
 use craft::egui::epaint::{Mesh, Vertex};
 use craft::egui::{
-    Align2, Color32, CornerRadius, FontFamily, FontId, Id, Painter, PointerButton, Pos2, Rect,
-    Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    Align2, Color32, ColorImage, CornerRadius, FontFamily, FontId, Id, Painter, PointerButton,
+    Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, TextureOptions, Ui, Vec2, pos2, vec2,
 };
 use std::collections::HashMap;
 
@@ -506,6 +506,38 @@ fn show_2d(ui: &mut Ui, data: &Plot2DData, id_salt: &str, palette: &Palette) {
 
     // Background inside the plotting frame.
     painter.rect_filled(plot_rect, CornerRadius::ZERO, palette.sunken);
+    if let Some(density) = &data.density {
+        if density.width > 0
+            && density.height > 0
+            && density.rgba.len() == density.width * density.height * 4
+        {
+            let image = ColorImage::from_rgba_unmultiplied(
+                [density.width, density.height],
+                &density.rgba,
+            );
+            let texture = ui.ctx().load_texture_cached(
+                format!("mathcraft-density-{id_salt}"),
+                Id::unique(("mathcraft-density", id_salt)),
+                image,
+                TextureOptions::LINEAR,
+            );
+            let data_x0 = data.x_min.min(data.x_max);
+            let data_x1 = data.x_min.max(data.x_max);
+            let data_y0 = data.y_min.min(data.y_max);
+            let data_y1 = data.y_min.max(data.y_max);
+            let image_rect = Rect::from_min_max(
+                pos2(map_x(data_x0), map_y(data_y1)),
+                pos2(map_x(data_x1), map_y(data_y0)),
+            );
+            let density_painter = painter.with_clip_rect(plot_rect);
+            density_painter.image(
+                texture.id(),
+                image_rect,
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+    }
     let grid_stroke = Stroke::new(1.0, alpha(palette.faint, 0.28));
     let axis_stroke = Stroke::new(1.3, alpha(palette.muted, 0.75));
     for tick in ticks(x0, x1, 8) {
@@ -961,6 +993,7 @@ mod tests {
             curves: Vec::new(),
             contours: Vec::new(),
             points: Vec::new(),
+            density: None,
         }
     }
 

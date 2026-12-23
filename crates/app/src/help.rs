@@ -350,6 +350,67 @@ pub const SECTIONS: &[HelpSection] = &[
         ],
     },
     HelpSection {
+        title: "Complex analysis",
+        summary: "Complex arithmetic, principal branches, Cauchy-Riemann tests, contour integrals, residues, series, conformal maps and complex plots.",
+        entries: &[
+            entry!(
+                "re(z) / realpart(z), im(z) / imagpart(z), conjugate(z) / conj(z), abs(z) / cabs(z), arg(z) / carg(z)",
+                "Real and imaginary parts, complex conjugate, modulus and principal argument (in (-pi, pi]). Exact Gaussian rational arithmetic is simplified automatically; `%i` is the imaginary unit.",
+                "(1+%i)*(1-%i); conjugate(3+4*%i); arg(1+%i);"
+            ),
+            entry!(
+                "polar(z), rect(r, theta), complex(a, b), cis(theta)",
+                "Convert between rectangular and polar forms. `polar(z)` returns `[modulus, argument]`; `rect(r, theta)` returns `r*(cos(theta) + i*sin(theta))`.",
+                "polar(1+%i); rect(2, %pi/3); complex(2, -1);"
+            ),
+            entry!(
+                "roots(z, n) / nthroots(z, n), allroots(poly[, z]) / complex_roots",
+                "`roots` gives n-th roots using the principal argument; `allroots` finds all complex roots of a polynomial numerically using Durand-Kerner (Fundamental Theorem of Algebra).",
+                "roots(1, 4); allroots(x^3 - 1);"
+            ),
+            entry!(
+                "complex_parts(expr, z[, x, y]), cauchy_riemann(expr, z[, x, y]), analytic(expr, z) / holomorphic(expr, z), complex_diff(expr, z)",
+                "Substitute z = x + i*y and split u + i*v; `cauchy_riemann` returns `[u_x - v_y, u_y + v_x]`; `analytic` returns true when both Cauchy-Riemann residuals vanish.",
+                "complex_parts(z^2, z); cauchy_riemann(z^2, z); analytic(conjugate(z), z);"
+            ),
+            entry!(
+                "contour_integral(expr, z, path) / complex_integral, winding_number(path, point)",
+                "Numerically integrate a complex function along a path. Paths are `circle(center, radius)` (or `circle(center, radius, t0, t1)`), `segment(a, b)` and `polygon([p0, p1, ...])`. `winding_number` returns the path's winding number about a point.",
+                "contour_integral(1/z, z, circle(0, 1)); winding_number(circle(0, 1), 0);"
+            ),
+            entry!(
+                "residue(expr, z, point), laurent(expr, z, point, order), singularity(expr, z, point) / classify_singularity, cauchy_integral(expr, z, z0[, n])",
+                "Compute residues and Laurent expansions (including negative powers), classify singularities as `[removable, 0]`, `[pole, order]` or `[essential, 0]`, and apply the Cauchy integral formula (nth derivative / n!).",
+                "residue(1/(z^2+1), z, %i); laurent(exp(z)/z^3, z, 0, 3); singularity(exp(1/z), z, 0);"
+            ),
+            entry!(
+                "riemann_sphere(z), riemann_sphere_inverse(X, Y, Z), complex_power(z, w) / cpow, continuous(expr, z, z0)",
+                "Stereographic coordinates on the Riemann sphere, the principal complex power exp(w*log(z)), and a continuity check by comparing the limit with the value at a point.",
+                "riemann_sphere(1+%i); complex_power(1+%i, 2); continuous((z^2-1)/(z-1), z, 1);"
+            ),
+            entry!(
+                "mobius(a, b, c, d, z) / linear_fractional, mobius_inverse(a, b, c, d, w), joukowsky(z), joukowsky_inverse(w), joukowsky_airfoil(center, radius)",
+                "Linear fractional transformations and the Joukowsky map z + 1/z together with their inverses, for conformal mapping and airfoil/potential-flow explorations.",
+                "mobius(1, 2, 3, 4, z); joukowsky(z); joukowsky_airfoil(-0.1+0.1*%i, 1.1045);"
+            ),
+            entry!(
+                "uniform_flow(U[, alpha]), flow_around_circle(U, R[, z]), complex_potential(U[, R])",
+                "Complex potentials for uniform flow and uniform flow around a circular cylinder (with optional circulation added manually). Use `conformal_map` or `domain_coloring` to visualize them.",
+                "uniform_flow(1); flow_around_circle(1, 1);"
+            ),
+            entry!(
+                "domain_coloring(expr, [x, a, b], [y, c, d][, resolution]) / complex_plot, analytic_landscape(expr, [x, a, b], [y, c, d])",
+                "Domain coloring colors the z-plane by phase (hue) and log|x| (brightness) to show zeros, poles and branch cuts; `analytic_landscape` plots the surface |f(z)| in 3D.",
+                "domain_coloring(z^2, [x, -2, 2], [y, -2, 2]); analytic_landscape(z^2, [x, -2, 2], [y, -2, 2]);"
+            ),
+            entry!(
+                "conformal_map(expr, [x, a, b], [y, c, d][, grid]), mandelbrot_plot([ranges][, iterations]), julia_plot(c[, ranges][, iterations])",
+                "Map a Cartesian grid conformally under w = f(z); render the Mandelbrot set or a Julia set with escape-time coloring.",
+                "conformal_map(z^2, [x, -1, 1], [y, -1, 1]); mandelbrot_plot(); julia_plot(-0.4+0.6*%i);"
+            ),
+        ],
+    },
+    HelpSection {
         title: "2D plotting",
         summary: "Interactive 2D figures persisted with the notebook. Multiple series share one figure and legend.",
         entries: &[
@@ -602,7 +663,12 @@ mod tests {
             "ceil(", "round(", "ode2(", "dsolve(", "odesolve(", "solve([",
             "nsolve(", "find_root(", "trace(", "rank(", "charpoly(",
             "eigenvalues(", "eigvals(", "laplace(", "ilaplace(", "ident(",
-            "identity(", "appell_f1(", "Ci(", "Si(",
+            "identity(", "appell_f1(", "Ci(", "Si(", "complex_parts(", "cauchy_riemann(",
+            "contour_integral(", "winding_number(", "residue(", "laurent(", "singularity(",
+            "cauchy_integral(", "allroots(", "roots(", "polar(", "rect(", "mobius(",
+            "joukowsky(", "domain_coloring(", "analytic_landscape(", "conformal_map(",
+            "mandelbrot_plot", "julia_plot", "uniform_flow(", "flow_around_circle(", "complex(", "cis(",
+            "riemann_sphere(", "complex_power(", "continuous(", "joukowsky_airfoil(",
         ] {
             assert!(all.contains(needle), "help is missing {needle}");
         }

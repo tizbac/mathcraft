@@ -899,7 +899,7 @@ impl Engine {
                 let point = self.eval_expr(&args[2])?;
                 limit_expr(&expr, &var, &point)
             }
-            "taylor" => {
+            "taylor" | "series" => {
                 if args.len() != 4 {
                     return Err(format!("taylor: expected 4 arguments, got {}", args.len()));
                 }
@@ -1258,6 +1258,847 @@ impl Engine {
                 }
                 Ok(value)
             }
+            "polar" => {
+                let z = self.eval_expr(&one_arg(&lname, args)?)?;
+                Ok(Expr::List(vec![
+                    simplify(&crate::complex::modulus_expr(&z)),
+                    simplify(&crate::complex::argument_expr(&z)),
+                ]))
+            }
+            "rect" => {
+                if args.len() != 2 {
+                    return Err(format!("rect: expected 2 arguments, got {}", args.len()));
+                }
+                let r = self.eval_expr(&args[0])?;
+                let theta = self.eval_expr(&args[1])?;
+                let value = simplify_add(vec![
+                    simplify_mul(vec![r.clone(), simplify_call("cos", vec![theta.clone()])]),
+                    simplify_mul(vec![
+                        sym("%i"),
+                        r,
+                        simplify_call("sin", vec![theta]),
+                    ]),
+                ]);
+                Ok(value)
+            }
+            "complex" => {
+                if args.len() != 2 {
+                    return Err(format!("complex: expected 2 arguments, got {}", args.len()));
+                }
+                let re = self.eval_expr(&args[0])?;
+                let im = self.eval_expr(&args[1])?;
+                Ok(simplify_add(vec![
+                    re,
+                    simplify_mul(vec![sym("%i"), im]),
+                ]))
+            }
+            "cis" => {
+                let theta = self.eval_expr(&one_arg(&lname, args)?)?;
+                Ok(simplify_add(vec![
+                    simplify_call("cos", vec![theta.clone()]),
+                    simplify_mul(vec![
+                        sym("%i"),
+                        simplify_call("sin", vec![theta]),
+                    ]),
+                ]))
+            }
+            "roots" | "nthroots" => {
+                if args.len() != 2 {
+                    return Err(format!("roots: expected 2 arguments, got {}", args.len()));
+                }
+                let z = self.eval_expr(&args[0])?;
+                let n_expr = self.eval_expr(&args[1])?;
+                let n = n_expr
+                    .as_int()
+                    .ok_or_else(|| "roots: root count must be an integer".to_string())?;
+                if !(1..=64).contains(&n) {
+                    return Err("roots: root count must be between 1 and 64".to_string());
+                }
+                let r = simplify_pow(crate::complex::modulus_expr(&z), crate::ast::rat(1, n));
+                let theta = crate::complex::argument_expr(&z);
+                let mut out = Vec::new();
+                for k in 0..n {
+                    let angle = simplify_mul(vec![
+                        crate::ast::rat(1, n),
+                        simplify_add(vec![
+                            theta.clone(),
+                            simplify_mul(vec![num(2 * k), sym("%pi")]),
+                        ]),
+                    ]);
+                    let root = simplify_mul(vec![
+                        r.clone(),
+                        simplify_add(vec![
+                            simplify_call("cos", vec![angle.clone()]),
+                            simplify_mul(vec![
+                                sym("%i"),
+                                simplify_call("sin", vec![angle]),
+                            ]),
+                        ]),
+                    ]);
+                    out.push(root);
+                }
+                Ok(Expr::List(out))
+            }
+            "rectform" => {
+                let z = self.eval_expr(&one_arg(&lname, args)?)?;
+                let real = crate::complex::real_part_expr(&z);
+                let imag = crate::complex::imag_part_expr(&z);
+                Ok(simplify_add(vec![
+                    real,
+                    simplify_mul(vec![sym("%i"), imag]),
+                ]))
+            }
+            "polarform" => {
+                let z = self.eval_expr(&one_arg(&lname, args)?)?;
+                let radius = simplify(&crate::complex::modulus_expr(&z));
+                let angle = simplify(&crate::complex::argument_expr(&z));
+                Ok(simplify_mul(vec![
+                    radius,
+                    simplify_call(
+                        "exp",
+                        vec![simplify_mul(vec![sym("%i"), angle])],
+                    ),
+                ]))
+            }
+            "allroots" | "complex_roots" | "croots" => {
+                if args.is_empty() || args.len() > 2 {
+                    return Err(format!(
+                        "allroots: expected (polynomial[, variable]), got {} arguments",
+                        args.len()
+                    ));
+                }
+                let mut poly = self.eval_expr(&args[0])?;
+                if let Expr::Eq(lhs, rhs) = poly {
+                    poly = simplify_add(vec![*lhs, simplify_mul(vec![num(-1), *rhs])]);
+                }
+                let var = if args.len() == 2 {
+                    match &args[1] {
+                        Expr::Sym(s) => s.clone(),
+                        _ => return Err("allroots: second argument must be a variable".to_string()),
+                    }
+                } else {
+                    let mut symbols = Vec::new();
+                    collect_free_symbols(&poly, &mut symbols);
+                    if symbols.len() != 1 {
+                        return Err(
+                            "allroots: polynomial must contain exactly one variable unless one is given"
+                                .to_string(),
+                        );
+                    }
+                    symbols.remove(0)
+                };
+                let roots = crate::complex::all_roots(&poly, &var)?;
+                let items = roots
+                    .into_iter()
+                    .map(|root| eq(sym(&var), clean_complex_expr(root)))
+                    .collect();
+                Ok(Expr::List(items))
+            }
+            "riemann_sphere" => {
+                let z = self.eval_expr(&one_arg(&lname, args)?)?;
+                let x = simplify(&crate::complex::real_part_expr(&z));
+                let y = simplify(&crate::complex::imag_part_expr(&z));
+                let r2 = simplify_add(vec![
+                    simplify_pow(x.clone(), num(2)),
+                    simplify_pow(y.clone(), num(2)),
+                ]);
+                let den = simplify_add(vec![r2.clone(), num(1)]);
+                let inv = simplify_pow(den, num(-1));
+                Ok(Expr::List(vec![
+                    simplify_mul(vec![num(2), x, inv.clone()]),
+                    simplify_mul(vec![num(2), y, inv.clone()]),
+                    simplify_mul(vec![simplify_add(vec![r2, num(-1)]), inv]),
+                ]))
+            }
+            "riemann_sphere_inverse" => {
+                if args.len() != 3 {
+                    return Err(format!(
+                        "riemann_sphere_inverse: expected (X, Y, Z), got {} arguments",
+                        args.len()
+                    ));
+                }
+                let x = self.eval_expr(&args[0])?;
+                let y = self.eval_expr(&args[1])?;
+                let z = self.eval_expr(&args[2])?;
+                let numerator = simplify_add(vec![x, simplify_mul(vec![sym("%i"), y])]);
+                let denominator = simplify_add(vec![num(1), simplify_mul(vec![num(-1), z])]);
+                Ok(simplify_mul(vec![
+                    numerator,
+                    simplify_pow(denominator, num(-1)),
+                ]))
+            }
+            "complex_power" | "cpow" => {
+                if args.len() != 2 {
+                    return Err(format!("complex_power: expected (z, w), got {} arguments", args.len()));
+                }
+                let z = self.eval_expr(&args[0])?;
+                let w = self.eval_expr(&args[1])?;
+                if let Some(n) = w.as_int() {
+                    if n.abs() <= 64 {
+                        return Ok(simplify_pow(z, w));
+                    }
+                }
+                let log_z = simplify_call("log", vec![z]);
+                let exponent = simplify(&expand(&simplify_mul(vec![w, log_z])));
+                Ok(simplify_call("exp", vec![exponent]))
+            }
+            "continuous" => {
+                if args.len() != 3 {
+                    return Err(format!("continuous: expected (expr, z, point), got {} arguments", args.len()));
+                }
+                let expr = self.eval_expr(&args[0])?;
+                let var = match &args[1] {
+                    Expr::Sym(s) => s.clone(),
+                    _ => return Err("continuous: second argument must be a variable".to_string()),
+                };
+                let point = self.eval_expr(&args[2])?;
+                let at_point = simplify(&substitute_expr(&expr, &sym(&var), &point));
+                let lim = match limit_expr(&expr, &var, &point) {
+                    Ok(v) => v,
+                    Err(_) => return Ok(sym("false")),
+                };
+                let diff = simplify(&ratsimp(&simplify_add(vec![
+                    at_point,
+                    simplify_mul(vec![num(-1), lim]),
+                ])));
+                Ok(if diff.is_zero() { sym("true") } else { sym("false") })
+            }
+            "joukowsky_airfoil" => {
+                if args.len() != 2 {
+                    return Err(format!(
+                        "joukowsky_airfoil: expected (center, radius), got {} arguments",
+                        args.len()
+                    ));
+                }
+                let center_expr = self.eval_expr(&args[0])?;
+                let center = crate::complex::eval_complex(&center_expr, &[])
+                    .ok_or_else(|| "joukowsky_airfoil: center must be a complex number".to_string())?;
+                let radius = self.numeric_bound(&args[1])?;
+                if radius <= 0.0 || !radius.is_finite() {
+                    return Err("joukowsky_airfoil: radius must be positive".to_string());
+                }
+                let samples = 360usize;
+                let mut points = Vec::with_capacity(samples + 1);
+                for k in 0..=samples {
+                    let theta = 2.0 * std::f64::consts::PI * k as f64 / samples as f64;
+                    let zeta = center.add(
+                        crate::complex::C64::new(theta.cos(), theta.sin()).scale(radius),
+                    );
+                    if let Some(inverse) = crate::complex::C64::one().div(zeta) {
+                        let mapped = zeta.add(inverse);
+                        if mapped.is_finite() && mapped.abs() < 1e6 {
+                            points.push([mapped.re, mapped.im]);
+                        }
+                    }
+                }
+                if points.len() < 2 {
+                    return Err("joukowsky_airfoil: circle does not map to a finite curve".to_string());
+                }
+                let data = Plot2DData {
+                    title: "Joukowsky airfoil".to_string(),
+                    x_min: 0.0,
+                    x_max: 0.0,
+                    y_min: 0.0,
+                    y_max: 0.0,
+                    curves: vec![Curve2D {
+                        label: "w = z + 1/z".to_string(),
+                        segments: vec![points],
+                    }],
+                    contours: Vec::new(),
+                    points: Vec::new(),
+                    density: None,
+                };
+                self.finalize_plot_2d(data)
+            }
+            "complex_parts" => {
+                if args.len() < 2 || args.len() > 4 {
+                    return Err(format!(
+                        "complex_parts: expected (expr, z) or (expr, z, x, y), got {} arguments",
+                        args.len()
+                    ));
+                }
+                let expr = self.eval_expr(&args[0])?;
+                let zvar = match &args[1] {
+                    Expr::Sym(s) => s.clone(),
+                    _ => return Err("complex_parts: second argument must be a variable".to_string()),
+                };
+                let xname = if args.len() >= 3 {
+                    match &args[2] {
+                        Expr::Sym(s) => s.clone(),
+                        _ => return Err("complex_parts: x must be a symbol".to_string()),
+                    }
+                } else if zvar == "x" {
+                    "u".to_string()
+                } else {
+                    "x".to_string()
+                };
+                let yname = if args.len() == 4 {
+                    match &args[3] {
+                        Expr::Sym(s) => s.clone(),
+                        _ => return Err("complex_parts: y must be a symbol".to_string()),
+                    }
+                } else if zvar == "y" {
+                    "v".to_string()
+                } else {
+                    "y".to_string()
+                };
+                let substituted = substitute_expr(
+                    &expr,
+                    &sym(&zvar),
+                    &simplify_add(vec![
+                        sym(&xname),
+                        simplify_mul(vec![sym("%i"), sym(&yname)]),
+                    ]),
+                );
+                let (u, v) = crate::complex::split_complex_parts(&substituted)
+                    .ok_or_else(|| "complex_parts: could not split expression into real and imaginary parts".to_string())?;
+                Ok(Expr::List(vec![simplify(&u), simplify(&v)]))
+            }
+            "cauchy_riemann" => {
+                if args.len() < 2 || args.len() > 4 {
+                    return Err(format!(
+                        "cauchy_riemann: expected (expr, z) or (expr, z, x, y), got {} arguments",
+                        args.len()
+                    ));
+                }
+                let expr = self.eval_expr(&args[0])?;
+                let zvar = match &args[1] {
+                    Expr::Sym(s) => s.clone(),
+                    _ => return Err("cauchy_riemann: second argument must be a variable".to_string()),
+                };
+                let xname = if args.len() >= 3 {
+                    match &args[2] {
+                        Expr::Sym(s) => s.clone(),
+                        _ => return Err("cauchy_riemann: x must be a symbol".to_string()),
+                    }
+                } else if zvar == "x" {
+                    "u".to_string()
+                } else {
+                    "x".to_string()
+                };
+                let yname = if args.len() == 4 {
+                    match &args[3] {
+                        Expr::Sym(s) => s.clone(),
+                        _ => return Err("cauchy_riemann: y must be a symbol".to_string()),
+                    }
+                } else if zvar == "y" {
+                    "v".to_string()
+                } else {
+                    "y".to_string()
+                };
+                let substituted = substitute_expr(
+                    &expr,
+                    &sym(&zvar),
+                    &simplify_add(vec![
+                        sym(&xname),
+                        simplify_mul(vec![sym("%i"), sym(&yname)]),
+                    ]),
+                );
+                let (u, v) = crate::complex::split_complex_parts(&substituted)
+                    .ok_or_else(|| "cauchy_riemann: could not split expression".to_string())?;
+                let u = simplify(&u);
+                let v = simplify(&v);
+                let ux = differentiate(&u, &xname)?;
+                let uy = differentiate(&u, &yname)?;
+                let vx = differentiate(&v, &xname)?;
+                let vy = differentiate(&v, &yname)?;
+                let real_eq = simplify(&ratsimp(&simplify_add(vec![
+                    ux,
+                    simplify_mul(vec![num(-1), vy]),
+                ])));
+                let imag_eq = simplify(&ratsimp(&simplify_add(vec![
+                    uy,
+                    vx,
+                ])));
+                Ok(Expr::List(vec![real_eq, imag_eq]))
+            }
+            "analytic" | "holomorphic" => {
+                if args.len() != 2 {
+                    return Err(format!("analytic: expected 2 arguments, got {}", args.len()));
+                }
+                let expr = self.eval_expr(&args[0])?;
+                let zvar = match &args[1] {
+                    Expr::Sym(s) => s.clone(),
+                    _ => return Err("analytic: second argument must be a variable".to_string()),
+                };
+                let xname = if zvar == "x" { "u" } else { "x" };
+                let yname = if zvar == "y" { "v" } else { "y" };
+                let substituted = substitute_expr(
+                    &expr,
+                    &sym(&zvar),
+                    &simplify_add(vec![
+                        sym(xname),
+                        simplify_mul(vec![sym("%i"), sym(yname)]),
+                    ]),
+                );
+                let Some((u, v)) = crate::complex::split_complex_parts(&substituted) else {
+                    return Ok(sym("false"));
+                };
+                let u = simplify(&u);
+                let v = simplify(&v);
+                let ux = differentiate(&u, xname)?;
+                let uy = differentiate(&u, yname)?;
+                let vx = differentiate(&v, xname)?;
+                let vy = differentiate(&v, yname)?;
+                let r1 = simplify(&ratsimp(&simplify_add(vec![ux, simplify_mul(vec![num(-1), vy])])));
+                let r2 = simplify(&ratsimp(&simplify_add(vec![uy, vx])));
+                Ok(if r1.is_zero() && r2.is_zero() {
+                    sym("true")
+                } else {
+                    sym("false")
+                })
+            }
+            "complex_diff" | "cdiff" => {
+                if args.len() != 2 {
+                    return Err(format!("complex_diff: expected 2 arguments, got {}", args.len()));
+                }
+                let expr = self.eval_expr(&args[0])?;
+                let var = match &args[1] {
+                    Expr::Sym(s) => s.clone(),
+                    _ => return Err("complex_diff: second argument must be a variable".to_string()),
+                };
+                Ok(simplify(&differentiate(&expr, &var)?))
+            }
+            "contour_integral" | "complex_integral" => {
+                if args.len() != 3 {
+                    return Err(format!(
+                        "contour_integral: expected (expr, z, path), got {} arguments",
+                        args.len()
+                    ));
+                }
+                let expr = self.eval_expr(&args[0])?;
+                let zvar = match &args[1] {
+                    Expr::Sym(s) => s.clone(),
+                    _ => return Err("contour_integral: second argument must be a variable".to_string()),
+                };
+                let path_expr = self.eval_expr(&args[2])?;
+                let path = crate::complex::parse_complex_path(&path_expr)?;
+                let value = crate::complex::contour_integral_numeric(&expr, &zvar, &path)?;
+                Ok(clean_complex_expr(value))
+            }
+            "winding_number" => {
+                if args.len() != 2 {
+                    return Err(format!("winding_number: expected (path, point), got {} arguments", args.len()));
+                }
+                let path_expr = self.eval_expr(&args[0])?;
+                let path = crate::complex::parse_complex_path(&path_expr)?;
+                let point_expr = self.eval_expr(&args[1])?;
+                let point = crate::complex::eval_complex(&point_expr, &[])
+                    .ok_or_else(|| "winding_number: point must be a complex number".to_string())?;
+                let value = crate::complex::winding_number(&path, point)?;
+                Ok(crate::complex::complex_to_expr(crate::complex::C64::real(value)))
+            }
+            "residue" => {
+                if args.len() != 3 {
+                    return Err(format!("residue: expected (expr, z, point), got {} arguments", args.len()));
+                }
+                let expr = self.eval_expr(&args[0])?;
+                let var = match &args[1] {
+                    Expr::Sym(s) => s.clone(),
+                    _ => return Err("residue: second argument must be a variable".to_string()),
+                };
+                let point = self.eval_expr(&args[2])?;
+                Ok(simplify(&crate::complex::residue(&expr, &var, &point)?))
+            }
+            "laurent" | "laurent_series" => {
+                if args.len() != 4 {
+                    return Err(format!(
+                        "laurent: expected (expr, z, point, order), got {} arguments",
+                        args.len()
+                    ));
+                }
+                let expr = self.eval_expr(&args[0])?;
+                let var = match &args[1] {
+                    Expr::Sym(s) => s.clone(),
+                    _ => return Err("laurent: second argument must be a variable".to_string()),
+                };
+                let point = self.eval_expr(&args[2])?;
+                let order_expr = self.eval_expr(&args[3])?;
+                let order = order_expr
+                    .as_int()
+                    .ok_or_else(|| "laurent: order must be an integer".to_string())?;
+                Ok(crate::complex::laurent_series(&expr, &var, &point, order)?)
+            }
+            "singularity" | "classify_singularity" => {
+                if args.len() != 3 {
+                    return Err(format!(
+                        "singularity: expected (expr, z, point), got {} arguments",
+                        args.len()
+                    ));
+                }
+                let expr = self.eval_expr(&args[0])?;
+                let var = match &args[1] {
+                    Expr::Sym(s) => s.clone(),
+                    _ => return Err("singularity: second argument must be a variable".to_string()),
+                };
+                let point = self.eval_expr(&args[2])?;
+                let (kind, order) = crate::complex::classify_singularity(&expr, &var, &point)?;
+                Ok(Expr::List(vec![sym(kind), num(order)]))
+            }
+            "cauchy_integral" => {
+                if args.len() != 3 && args.len() != 4 {
+                    return Err(format!(
+                        "cauchy_integral: expected (expr, z, z0[, n]), got {} arguments",
+                        args.len()
+                    ));
+                }
+                let expr = self.eval_expr(&args[0])?;
+                let var = match &args[1] {
+                    Expr::Sym(s) => s.clone(),
+                    _ => return Err("cauchy_integral: second argument must be a variable".to_string()),
+                };
+                let point = self.eval_expr(&args[2])?;
+                let n = if args.len() == 4 {
+                    self.eval_expr(&args[3])?
+                        .as_int()
+                        .ok_or_else(|| "cauchy_integral: n must be an integer".to_string())?
+                } else {
+                    0
+                };
+                if !(0..=12).contains(&n) {
+                    return Err("cauchy_integral: derivative order must be between 0 and 12".to_string());
+                }
+                let mut value = expr;
+                for _ in 0..n {
+                    value = differentiate(&value, &var)?;
+                }
+                let mut factorial = 1i128;
+                for k in 2..=n {
+                    factorial *= k;
+                }
+                let at_point = simplify(&substitute_expr(&value, &sym(&var), &point));
+                Ok(simplify_mul(vec![
+                    crate::ast::rat(1, factorial),
+                    at_point,
+                ]))
+            }
+            "domain_coloring" | "complex_plot" | "complex_domain" => {
+                if args.len() < 3 || args.len() > 4 {
+                    return Err(format!(
+                        "domain_coloring: expected (expr, [x,a,b], [y,c,d][, resolution]), got {} arguments",
+                        args.len()
+                    ));
+                }
+                let expr = self.eval_expr(&args[0])?;
+                let ((_, x_min, x_max), at) = self.parse_plot_range_at(args, 1)?;
+                let ((_, y_min, y_max), at) = self.parse_plot_range_at(args, at)?;
+                let mut width = 140usize;
+                let mut height = 100usize;
+                if at < args.len() {
+                    let res = self.eval_expr(&args[at])?;
+                    if let Expr::List(items) = res {
+                        if items.len() != 2 {
+                            return Err("domain_coloring: resolution must be an integer or [width, height]".to_string());
+                        }
+                        width = items[0].as_int().unwrap_or(140).clamp(16, 400) as usize;
+                        height = items[1].as_int().unwrap_or(100).clamp(16, 400) as usize;
+                    } else {
+                        let r = res.as_int().unwrap_or(140).clamp(32, 400) as usize;
+                        width = r;
+                        height = (r * 3 / 4).max(32);
+                    }
+                    if at + 1 != args.len() {
+                        return Err("domain_coloring: unexpected extra arguments".to_string());
+                    }
+                }
+                let density = crate::complex::domain_coloring_grid(
+                    &expr,
+                    x_min,
+                    x_max,
+                    y_min,
+                    y_max,
+                    width,
+                    height,
+                );
+                let data = Plot2DData {
+                    title: format!("Domain coloring of {}", plain(&args[0])),
+                    x_min: x_min.min(x_max),
+                    x_max: x_min.max(x_max),
+                    y_min: y_min.min(y_max),
+                    y_max: y_min.max(y_max),
+                    curves: Vec::new(),
+                    contours: Vec::new(),
+                    points: Vec::new(),
+                    density: Some(density),
+                };
+                self.finalize_plot_2d(data)
+            }
+            "analytic_landscape" | "complex_landscape" => {
+                if args.len() < 3 {
+                    return Err(format!(
+                        "analytic_landscape: expected (expr, [x,a,b], [y,c,d]), got {} arguments",
+                        args.len()
+                    ));
+                }
+                let expr = self.eval_expr(&args[0])?;
+                let ((_, x_min, x_max), at) = self.parse_plot_range_at(args, 1)?;
+                let ((_, y_min, y_max), at) = self.parse_plot_range_at(args, at)?;
+                if at != args.len() {
+                    return Err("analytic_landscape: unexpected extra arguments".to_string());
+                }
+                let mesh = crate::complex::complex_modulus_mesh(
+                    &expr,
+                    x_min,
+                    x_max,
+                    y_min,
+                    y_max,
+                    42,
+                )
+                .ok_or_else(|| "analytic_landscape: expression has no finite values on the range".to_string())?;
+                let data = Plot3DData {
+                    title: format!("|{}| landscape", plain(&args[0])),
+                    x_min: x_min.min(x_max),
+                    x_max: x_min.max(x_max),
+                    y_min: y_min.min(y_max),
+                    y_max: y_min.max(y_max),
+                    z_min: 0.0,
+                    z_max: 0.0,
+                    meshes: vec![mesh],
+                    curves: Vec::new(),
+                    points: Vec::new(),
+                };
+                self.finalize_plot_3d(data)
+            }
+            "mandelbrot_plot" | "plot_mandelbrot" => {
+                let (x_min, x_max, y_min, y_max, max_iter, at) = if args.is_empty() {
+                    (-2.2, 1.0, -1.3, 1.3, 150i128, 0usize)
+                } else {
+                    let ((_, x_min, x_max), at) = self.parse_plot_range_at(args, 0)?;
+                    let ((_, y_min, y_max), at) = self.parse_plot_range_at(args, at)?;
+                    let max_iter = if at < args.len() {
+                        self.eval_expr(&args[at])?.as_int().unwrap_or(150)
+                    } else {
+                        150
+                    };
+                    let at = if at < args.len() { at + 1 } else { at };
+                    (x_min, x_max, y_min, y_max, max_iter, at)
+                };
+                if at != args.len() {
+                    return Err("mandelbrot_plot: unexpected extra arguments".to_string());
+                }
+                let density = crate::complex::mandelbrot_grid(
+                    x_min.min(x_max),
+                    x_min.max(x_max),
+                    y_min.min(y_max),
+                    y_min.max(y_max),
+                    180,
+                    120,
+                    max_iter.clamp(10, 2000) as u32,
+                );
+                let data = Plot2DData {
+                    title: "Mandelbrot set".to_string(),
+                    x_min: x_min.min(x_max),
+                    x_max: x_min.max(x_max),
+                    y_min: y_min.min(y_max),
+                    y_max: y_min.max(y_max),
+                    curves: Vec::new(),
+                    contours: Vec::new(),
+                    points: Vec::new(),
+                    density: Some(density),
+                };
+                self.finalize_plot_2d(data)
+            }
+            "julia_plot" | "plot_julia" => {
+                if args.is_empty() {
+                    return Err("julia_plot: expected a complex parameter c".to_string());
+                }
+                let c_expr = self.eval_expr(&args[0])?;
+                let c = crate::complex::eval_complex(&c_expr, &[])
+                    .ok_or_else(|| "julia_plot: parameter c must be a complex number".to_string())?;
+                let (x_min, x_max, y_min, y_max, max_iter, at) = if args.len() == 1 {
+                    (-1.6, 1.6, -1.6, 1.6, 150i128, 1usize)
+                } else {
+                    let ((_, x_min, x_max), at) = self.parse_plot_range_at(args, 1)?;
+                    let ((_, y_min, y_max), at) = self.parse_plot_range_at(args, at)?;
+                    let max_iter = if at < args.len() {
+                        self.eval_expr(&args[at])?.as_int().unwrap_or(150)
+                    } else {
+                        150
+                    };
+                    let at = if at < args.len() { at + 1 } else { at };
+                    (x_min, x_max, y_min, y_max, max_iter, at)
+                };
+                if at != args.len() {
+                    return Err("julia_plot: unexpected extra arguments".to_string());
+                }
+                let density = crate::complex::julia_grid(
+                    c,
+                    x_min.min(x_max),
+                    x_min.max(x_max),
+                    y_min.min(y_max),
+                    y_min.max(y_max),
+                    180,
+                    120,
+                    max_iter.clamp(10, 2000) as u32,
+                );
+                let data = Plot2DData {
+                    title: format!("Julia set c = {}", plain(&c_expr)),
+                    x_min: x_min.min(x_max),
+                    x_max: x_min.max(x_max),
+                    y_min: y_min.min(y_max),
+                    y_max: y_min.max(y_max),
+                    curves: Vec::new(),
+                    contours: Vec::new(),
+                    points: Vec::new(),
+                    density: Some(density),
+                };
+                self.finalize_plot_2d(data)
+            }
+            "conformal_map" | "complex_mapping" | "mapping_plot" => {
+                if args.len() < 3 || args.len() > 4 {
+                    return Err(format!(
+                        "conformal_map: expected (expr, [x,a,b], [y,c,d][, grid]), got {} arguments",
+                        args.len()
+                    ));
+                }
+                let expr = self.eval_expr(&args[0])?;
+                let ((_, x_min, x_max), at) = self.parse_plot_range_at(args, 1)?;
+                let ((_, y_min, y_max), at) = self.parse_plot_range_at(args, at)?;
+                let lines = if at < args.len() {
+                    self.eval_expr(&args[at])?.as_int().unwrap_or(11).clamp(3, 25) as usize
+                } else {
+                    11
+                };
+                let curves = crate::complex::conformal_grid_curves(
+                    &expr, x_min, x_max, y_min, y_max, lines,
+                );
+                if curves.iter().all(|c| c.segments.is_empty()) {
+                    return Err("conformal_map: no finite mapped curves in the range".to_string());
+                }
+                let data = Plot2DData {
+                    title: format!("Conformal map w = {}", plain(&args[0])),
+                    x_min: 0.0,
+                    x_max: 0.0,
+                    y_min: 0.0,
+                    y_max: 0.0,
+                    curves,
+                    contours: Vec::new(),
+                    points: Vec::new(),
+                    density: None,
+                };
+                self.finalize_plot_2d(data)
+            }
+            "mobius" | "linear_fractional" => {
+                if args.len() != 5 {
+                    return Err(format!("mobius: expected (a, b, c, d, z), got {} arguments", args.len()));
+                }
+                let a = self.eval_expr(&args[0])?;
+                let b = self.eval_expr(&args[1])?;
+                let c = self.eval_expr(&args[2])?;
+                let d = self.eval_expr(&args[3])?;
+                let z = self.eval_expr(&args[4])?;
+                let numerator = simplify_add(vec![
+                    simplify_mul(vec![a, z.clone()]),
+                    b,
+                ]);
+                let denominator = simplify_add(vec![
+                    simplify_mul(vec![c, z]),
+                    d,
+                ]);
+                Ok(simplify_mul(vec![
+                    numerator,
+                    simplify_pow(denominator, num(-1)),
+                ]))
+            }
+            "mobius_inverse" => {
+                if args.len() != 5 {
+                    return Err(format!("mobius_inverse: expected (a, b, c, d, w), got {} arguments", args.len()));
+                }
+                let a = self.eval_expr(&args[0])?;
+                let b = self.eval_expr(&args[1])?;
+                let c = self.eval_expr(&args[2])?;
+                let d = self.eval_expr(&args[3])?;
+                let w = self.eval_expr(&args[4])?;
+                let numerator = simplify_add(vec![
+                    simplify_mul(vec![d, w.clone()]),
+                    simplify_mul(vec![num(-1), b]),
+                ]);
+                let denominator = simplify_add(vec![
+                    simplify_mul(vec![num(-1), c, w]),
+                    a,
+                ]);
+                Ok(simplify_mul(vec![
+                    numerator,
+                    simplify_pow(denominator, num(-1)),
+                ]))
+            }
+            "joukowsky" => {
+                let z = self.eval_expr(&one_arg(&lname, args)?)?;
+                Ok(simplify_add(vec![
+                    z.clone(),
+                    simplify_pow(z, num(-1)),
+                ]))
+            }
+            "joukowsky_inverse" => {
+                let w = self.eval_expr(&one_arg(&lname, args)?)?;
+                let half_w = simplify_mul(vec![crate::ast::rat(1, 2), w.clone()]);
+                let root = simplify_pow(
+                    simplify_add(vec![
+                        simplify_mul(vec![crate::ast::rat(1, 4), simplify_pow(w, num(2))]),
+                        num(-1),
+                    ]),
+                    crate::ast::rat(1, 2),
+                );
+                Ok(Expr::List(vec![
+                    simplify_add(vec![half_w.clone(), root.clone()]),
+                    simplify_add(vec![half_w, simplify_mul(vec![num(-1), root])]),
+                ]))
+            }
+            "uniform_flow" => {
+                if args.len() > 2 {
+                    return Err(format!("uniform_flow: expected (U[, alpha]), got {} arguments", args.len()));
+                }
+                let u = self.eval_expr(&args[0])?;
+                let alpha = if args.len() == 2 {
+                    self.eval_expr(&args[1])?
+                } else {
+                    num(0)
+                };
+                Ok(simplify_mul(vec![
+                    u,
+                    simplify_call("exp", vec![simplify_mul(vec![sym("%i"), alpha])]),
+                    sym("z"),
+                ]))
+            }
+            "flow_around_circle" => {
+                if args.len() < 2 || args.len() > 3 {
+                    return Err(format!("flow_around_circle: expected (U, R[, z]), got {} arguments", args.len()));
+                }
+                let u = self.eval_expr(&args[0])?;
+                let radius = self.eval_expr(&args[1])?;
+                let z = if args.len() == 3 {
+                    self.eval_expr(&args[2])?
+                } else {
+                    sym("z")
+                };
+                let r2 = simplify_pow(radius, num(2));
+                Ok(simplify_mul(vec![
+                    u,
+                    simplify_add(vec![
+                        z.clone(),
+                        simplify_mul(vec![r2, simplify_pow(z, num(-1))]),
+                    ]),
+                ]))
+            }
+            "complex_potential" => {
+                if args.len() == 1 {
+                    let u = self.eval_expr(&args[0])?;
+                    Ok(simplify_mul(vec![u, sym("z")]))
+                } else if args.len() == 2 {
+                    let u = self.eval_expr(&args[0])?;
+                    let radius = self.eval_expr(&args[1])?;
+                    let r2 = simplify_pow(radius, num(2));
+                    Ok(simplify_mul(vec![
+                        u,
+                        simplify_add(vec![
+                            sym("z"),
+                            simplify_mul(vec![r2, simplify_pow(sym("z"), num(-1))]),
+                        ]),
+                    ]))
+                } else {
+                    Err("complex_potential: expected (U) or (U, R)".to_string())
+                }
+            }
             "plot2d" | "plot" => {
                 if args.len() < 2 {
                     return Err("plot2d: expected a function and a range".to_string());
@@ -1305,7 +2146,8 @@ impl Engine {
                     curves,
                     contours: Vec::new(),
                     points: Vec::new(),
-                };
+                    density: None,
+};
                 self.finalize_plot_2d(data)
             }
             "plot3d" => {
@@ -1393,7 +2235,8 @@ impl Engine {
                     curves: Vec::new(),
                     contours,
                     points: Vec::new(),
-                };
+                    density: None,
+};
                 self.finalize_plot_2d(data)
             }
             "contour_plot" => {
@@ -1517,7 +2360,8 @@ impl Engine {
                     curves: Vec::new(),
                     contours,
                     points: Vec::new(),
-                };
+                    density: None,
+};
                 self.finalize_plot_2d(data)
             }
             "plot_solve" | "plot_roots" | "plot_solutions" => {
@@ -1616,7 +2460,8 @@ impl Engine {
                     curves,
                     contours: Vec::new(),
                     points,
-                };
+                    density: None,
+};
                 self.finalize_plot_2d(data)
             }
             "parametric_plot" => {
@@ -1660,7 +2505,8 @@ impl Engine {
                     }],
                     contours: Vec::new(),
                     points: Vec::new(),
-                };
+                    density: None,
+};
                 self.finalize_plot_2d(data)
             }
             "polar_plot" => {
@@ -1695,7 +2541,8 @@ impl Engine {
                     }],
                     contours: Vec::new(),
                     points: Vec::new(),
-                };
+                    density: None,
+};
                 self.finalize_plot_2d(data)
             }
             "implicit_plot3d" | "plot_implicit3d" | "isosurface" => {
@@ -1813,6 +2660,50 @@ impl Engine {
     }
 }
 
+fn collect_free_symbols(e: &Expr, out: &mut Vec<String>) {
+    match e {
+        Expr::Sym(s) => {
+            if !matches!(
+                s.as_str(),
+                "%pi" | "pi" | "%e" | "%i" | "e" | "i" | "I" | "inf" | "minf" | "und"
+            ) && !out.contains(s)
+            {
+                out.push(s.clone());
+            }
+        }
+        Expr::Add(items) | Expr::Mul(items) | Expr::List(items) => {
+            for item in items {
+                collect_free_symbols(item, out);
+            }
+        }
+        Expr::Pow(a, b) | Expr::Eq(a, b) | Expr::Dot(a, b) => {
+            collect_free_symbols(a, out);
+            collect_free_symbols(b, out);
+        }
+        Expr::Call(_, args) => {
+            for arg in args {
+                collect_free_symbols(arg, out);
+            }
+        }
+        Expr::Matrix(rows) => {
+            for row in rows {
+                for cell in row {
+                    collect_free_symbols(cell, out);
+                }
+            }
+        }
+        Expr::Assign(_, rhs) | Expr::FuncDef(_, _, rhs) => collect_free_symbols(rhs, out),
+        Expr::Num(_, _) | Expr::Float(_) => {}
+    }
+}
+
+fn clean_complex_expr(value: crate::complex::C64) -> Expr {
+    let scale = value.re.abs().max(value.im.abs()).max(1.0);
+    let re = if value.re.abs() < 1e-12 * scale { 0.0 } else { value.re };
+    let im = if value.im.abs() < 1e-12 * scale { 0.0 } else { value.im };
+    crate::complex::complex_to_expr(crate::complex::C64::new(re, im))
+}
+
 fn plot_dimension(spec: &PlotSpec) -> u8 {
     match spec {
         PlotSpec::Plot2D(_) => 2,
@@ -1825,12 +2716,17 @@ fn merge_same_dimension_plots(outputs: Vec<EvalOutput>) -> Vec<EvalOutput> {
     for mut output in outputs {
         if let Some(plot) = output.plot.take() {
             let dimension = plot_dimension(&plot);
-            let target = merged.iter_mut().find(|existing| {
-                existing
-                    .plot
-                    .as_ref()
-                    .is_some_and(|spec| plot_dimension(spec) == dimension)
-            });
+            let density_plot = matches!(&plot, PlotSpec::Plot2D(data) if data.density.is_some());
+            let target = if density_plot {
+                None
+            } else {
+                merged.iter_mut().find(|existing| {
+                    existing.plot.as_ref().is_some_and(|spec| {
+                        plot_dimension(spec) == dimension
+                            && !matches!(spec, PlotSpec::Plot2D(data) if data.density.is_some())
+                    })
+                })
+            };
             if let Some(existing) = target {
                 if let Some(spec) = existing.plot.as_mut() {
                     let _ = spec.merge(plot);

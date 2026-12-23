@@ -330,6 +330,12 @@ fn into_float_env(e: &Expr, vars: &[(&str, f64)]) -> Option<f64> {
             if v.is_nan() { None } else { Some(v) }
         }
         Expr::Call(name, args) => {
+            if name.eq_ignore_ascii_case("atan2") && args.len() == 2 {
+                let y = into_float_env(&args[0], vars)?;
+                let x = into_float_env(&args[1], vars)?;
+                let v = y.atan2(x);
+                return v.is_finite().then_some(v);
+            }
             if (name.eq_ignore_ascii_case("ci") || name.eq_ignore_ascii_case("si"))
                 && args.len() == 1
             {
@@ -571,6 +577,22 @@ pub fn simplify_mul(raw: Vec<Expr>) -> Expr {
         }
     }
 
+    if flat.len() >= 2 && flat.iter().any(|e| e.contains_symbol("%i")) {
+        let mut product = Some(((1i128, 1i128), (0i128, 1i128)));
+        for factor in &flat {
+            product = match (product, crate::complex::gaussian(factor)) {
+                (Some(acc), Some(value)) => crate::complex::gaussian_mul(acc, value),
+                _ => None,
+            };
+            if product.is_none() {
+                break;
+            }
+        }
+        if let Some(value) = product {
+            return crate::complex::gaussian_expr(value);
+        }
+    }
+
     let mut rat_coeff = (1i128, 1i128);
     let mut float_coeff: Option<f64> = None;
     let mut factors: Vec<Expr> = Vec::new();
@@ -683,6 +705,18 @@ pub fn simplify_pow(base: Expr, exp: Expr) -> Expr {
             }
         }
         return pow(base, exp);
+    }
+
+    if base.contains_symbol("%i") {
+        if let Some(n) = exp.as_int() {
+            if n.abs() <= 64 {
+                if let Some(value) = crate::complex::gaussian(&base) {
+                    if let Some(power) = crate::complex::gaussian_pow(value, n) {
+                        return crate::complex::gaussian_expr(power);
+                    }
+                }
+            }
+        }
     }
 
     if base.is_number() && exp.is_number() {
@@ -841,6 +875,24 @@ fn pi_multiple(arg: &Expr) -> Option<(i128, i128)> {
     }
 }
 
+fn imaginary_pi_multiple(arg: &Expr) -> Option<(i128, i128)> {
+    let Expr::Mul(items) = arg else {
+        return None;
+    };
+    let mut coeff = (1i128, 1i128);
+    let mut pi_count = 0usize;
+    let mut i_count = 0usize;
+    for item in items {
+        match item {
+            Expr::Num(n, d) => coeff = rat_mul(coeff, (*n, *d))?,
+            Expr::Sym(s) if s == "%pi" || s == "pi" => pi_count += 1,
+            Expr::Sym(s) if s == "%i" => i_count += 1,
+            _ => return None,
+        }
+    }
+    if pi_count == 1 && i_count == 1 { Some(coeff) } else { None }
+}
+
 fn sqrt_over_two(k: i128, negative: bool) -> Expr {
     let root = simplify_pow(num(k), rat(1, 2));
     let val = simplify_mul(vec![root, rat(1, 2)]);
@@ -909,8 +961,26 @@ pub fn simplify_call(name: &str, args: Vec<Expr>) -> Expr {
         if let Some(v) = into_float(&call(name, args.clone())) {
             return flo(v);
         }
+        if args.iter().any(|a| a.contains_symbol("%i")) {
+            let expr = call(name, args.clone());
+            if let Some(value) = crate::complex::eval_complex(&expr, &[]) {
+                return crate::complex::complex_to_expr(value);
+            }
+        }
     }
     match lname.as_str() {
+        "re" | "real" | "realpart" if args.len() == 1 => {
+            crate::complex::real_part_expr(&args[0])
+        }
+        "im" | "imag" | "imagpart" if args.len() == 1 => {
+            crate::complex::imag_part_expr(&args[0])
+        }
+        "conj" | "conjugate" if args.len() == 1 => {
+            crate::complex::conjugate_expr(&args[0])
+        }
+        "arg" | "carg" | "principal_arg" | "argument" if args.len() == 1 => {
+            crate::complex::argument_expr(&args[0])
+        }
         "sqrt" if args.len() == 1 => simplify_pow(args[0].clone(), rat(1, 2)),
         "ln" if args.len() == 1 => simplify_call("log", args),
         "arcsin" if args.len() == 1 => simplify_call("asin", args),
@@ -958,7 +1028,10 @@ pub fn simplify_call(name: &str, args: Vec<Expr>) -> Expr {
             }
             call(name, args)
         }
-        "abs" if args.len() == 1 => {
+        "abs" | "cabs" if args.len() == 1 => {
+            if args[0].contains_symbol("%i") {
+                return crate::complex::modulus_expr(&args[0]);
+            }
             if let Some((n, d)) = args[0].as_rational() {
                 return if n < 0 { rat(-n, d) } else { rat(n, d) };
             }
@@ -972,6 +1045,19 @@ pub fn simplify_call(name: &str, args: Vec<Expr>) -> Expr {
         }
         "sin" | "cos" if args.len() == 1 => {
             let arg = &args[0];
+            if arg.contains_symbol("%i") {
+                if let Some((u, v)) = crate::complex::split_complex_parts(arg) {
+                    if u.is_zero() && !v.is_zero() {
+                        if lname == "sin" {
+                            return simplify_mul(vec![
+                                sym("%i"),
+                                simplify_call("sinh", vec![v]),
+                            ]);
+                        }
+                        return simplify_call("cosh", vec![v]);
+                    }
+                }
+            }
             if arg.is_zero() {
                 return if lname == "sin" { num(0) } else { num(1) };
             }
@@ -995,6 +1081,16 @@ pub fn simplify_call(name: &str, args: Vec<Expr>) -> Expr {
         }
         "tan" if args.len() == 1 => {
             let arg = &args[0];
+            if arg.contains_symbol("%i") {
+                if let Some((u, v)) = crate::complex::split_complex_parts(arg) {
+                    if u.is_zero() && !v.is_zero() {
+                        return simplify_mul(vec![
+                            sym("%i"),
+                            simplify_call("tanh", vec![v]),
+                        ]);
+                    }
+                }
+            }
             if arg.is_zero() {
                 return num(0);
             }
@@ -1024,12 +1120,64 @@ pub fn simplify_call(name: &str, args: Vec<Expr>) -> Expr {
                     return fargs[0].clone();
                 }
             }
+            if let Some(q) = imaginary_pi_multiple(arg) {
+                if let (Some(c), Some(s)) = (cos_of_pi_multiple(q), sin_of_pi_multiple(q)) {
+                    return simplify_add(vec![c, simplify_mul(vec![sym("%i"), s])]);
+                }
+            }
             call("exp", args)
         }
         "log" if args.len() == 1 => {
             let arg = &args[0];
             if arg.is_one() {
                 return num(0);
+            }
+            if let Some((a, b)) = crate::complex::gaussian(arg) {
+                if a.0 < 0 && b.0 == 0 {
+                    let positive = Expr::Num(-a.0, a.1);
+                    return simplify_add(vec![
+                        simplify_call("log", vec![positive]),
+                        simplify_mul(vec![sym("%i"), sym("%pi")]),
+                    ]);
+                }
+                if a.0 == 0 && b.0 != 0 {
+                    let abs_b = Expr::Num(b.0.abs(), b.1);
+                    let half_pi = simplify_mul(vec![rat(1, 2), sym("%pi")]);
+                    let imag = if b.0 > 0 {
+                        simplify_mul(vec![sym("%i"), half_pi])
+                    } else {
+                        simplify_mul(vec![num(-1), sym("%i"), half_pi])
+                    };
+                    let real = simplify_call("log", vec![abs_b]);
+                    return if real.is_zero() {
+                        imag
+                    } else {
+                        simplify_add(vec![real, imag])
+                    };
+                }
+                if a.0 != 0 && b.0 != 0 {
+                    let norm = simplify_add(vec![
+                        simplify_pow(rat(a.0, a.1), num(2)),
+                        simplify_pow(rat(b.0, b.1), num(2)),
+                    ]);
+                    let real = simplify_mul(vec![
+                        rat(1, 2),
+                        simplify_call("log", vec![norm]),
+                    ]);
+                    let imag = simplify_mul(vec![
+                        sym("%i"),
+                        crate::complex::argument_expr(arg),
+                    ]);
+                    return simplify_add(vec![real, imag]);
+                }
+            }
+            if let Expr::Float(v) = arg {
+                if *v < 0.0 {
+                    return simplify_add(vec![
+                        flo(v.abs().ln()),
+                        simplify_mul(vec![sym("%i"), sym("%pi")]),
+                    ]);
+                }
             }
             if let Expr::Sym(s) = arg {
                 if s == "%e" || s == "e" {
@@ -1051,6 +1199,22 @@ pub fn simplify_call(name: &str, args: Vec<Expr>) -> Expr {
             call("log", args)
         }
         "asin" | "atan" | "sinh" | "tanh" if args.len() == 1 => {
+            if args[0].contains_symbol("%i") && (lname == "sinh" || lname == "tanh") {
+                if let Some((u, v)) = crate::complex::split_complex_parts(&args[0]) {
+                    if u.is_zero() && !v.is_zero() {
+                        if lname == "sinh" {
+                            return simplify_mul(vec![
+                                sym("%i"),
+                                simplify_call("sin", vec![v]),
+                            ]);
+                        }
+                        return simplify_mul(vec![
+                            sym("%i"),
+                            simplify_call("tan", vec![v]),
+                        ]);
+                    }
+                }
+            }
             if args[0].is_zero() {
                 return num(0);
             }
@@ -1066,6 +1230,13 @@ pub fn simplify_call(name: &str, args: Vec<Expr>) -> Expr {
             call("acos", args)
         }
         "cosh" if args.len() == 1 => {
+            if args[0].contains_symbol("%i") {
+                if let Some((u, v)) = crate::complex::split_complex_parts(&args[0]) {
+                    if u.is_zero() && !v.is_zero() {
+                        return simplify_call("cos", vec![v]);
+                    }
+                }
+            }
             if args[0].is_zero() {
                 return num(1);
             }
@@ -1175,6 +1346,11 @@ pub fn floatify(e: &Expr) -> Expr {
     if let Some(v) = into_float(e) {
         if !matches!(e, Expr::Num(_, _)) || true {
             return flo(v);
+        }
+    }
+    if e.contains_symbol("%i") {
+        if let Some(value) = crate::complex::eval_complex(e, &[]) {
+            return crate::complex::complex_to_expr(value);
         }
     }
     match e {

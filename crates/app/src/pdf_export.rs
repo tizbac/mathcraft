@@ -520,6 +520,38 @@ fn draw_plot_2d(
     let sx = |x: f64| -> f32 { left + ((x - x_min) / (x_max - x_min).max(1e-12)) as f32 * pw };
     let sy = |y: f64| -> f32 { bottom - ((y - y_min) / (y_max - y_min).max(1e-12)) as f32 * ph };
 
+    if let Some(density) = &data.density {
+        if density.width > 0
+            && density.height > 0
+            && density.rgba.len() == density.width * density.height * 4
+        {
+            let cols = 48usize.min(density.width);
+            let rows = 32usize.min(density.height);
+            let cell_w = pw / cols as f32;
+            let cell_h = ph / rows as f32;
+            for row in 0..rows {
+                for col in 0..cols {
+                    let src_x = (col * density.width / cols).min(density.width - 1);
+                    let src_y = (row * density.height / rows).min(density.height - 1);
+                    let idx = (src_y * density.width + src_x) * 4;
+                    let color = [
+                        density.rgba[idx],
+                        density.rgba[idx + 1],
+                        density.rgba[idx + 2],
+                    ];
+                    ops.push(Op::Rect {
+                        x: left + col as f32 * cell_w,
+                        y: top + row as f32 * cell_h,
+                        w: cell_w + 0.2,
+                        h: cell_h + 0.2,
+                        fill: Some(color),
+                        stroke: None,
+                    });
+                }
+            }
+        }
+    }
+
     for tick in ticks(x_min, x_max, 8) {
         let x = sx(tick);
         if x < left - 0.5 || x > right + 0.5 {

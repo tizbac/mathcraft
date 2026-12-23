@@ -40,6 +40,9 @@ fn output_markdown(out: &StoredOutput) -> String {
                         if !data.contours.is_empty() {
                             result.push_str(">\n> Contour level curves shown.\n");
                         }
+                        if data.density.is_some() {
+                            result.push_str(">\n> Domain coloring / density image shown.\n");
+                        }
                         result.push_str(&format!(
                             "> \n> View window: x ∈ [{}, {}], y ∈ [{}, {}]\n",
                             data.x_min, data.x_max, data.y_min, data.y_max

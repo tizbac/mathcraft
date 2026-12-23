@@ -16,6 +16,7 @@
 pub mod algebra;
 pub mod ast;
 pub mod calculus;
+pub mod complex;
 pub mod format;
 pub mod parser;
 pub mod ode;

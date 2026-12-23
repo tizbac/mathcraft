@@ -88,6 +88,21 @@ fn diff(e: &Expr, var: &str) -> Result<Expr, String> {
             }
         }
         Expr::Call(name, args) => {
+            if name.eq_ignore_ascii_case("atan2") && args.len() == 2 {
+                let y = &args[0];
+                let x = &args[1];
+                let dy = diff(y, var)?;
+                let dx = diff(x, var)?;
+                let numerator = make_sub(
+                    simplify_mul(vec![x.clone(), dy]),
+                    simplify_mul(vec![y.clone(), dx]),
+                );
+                let denominator = simplify_add(vec![
+                    simplify_pow(x.clone(), num(2)),
+                    simplify_pow(y.clone(), num(2)),
+                ]);
+                return Ok(make_div(numerator, denominator));
+            }
             if (name.eq_ignore_ascii_case("ci") || name.eq_ignore_ascii_case("si"))
                 && args.len() == 1
             {

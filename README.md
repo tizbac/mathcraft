@@ -5,7 +5,10 @@ A standalone, local-first symbolic notebook written in Rust. It combines:
 - **`crates/cas`** — a dependency-free Rust computer-algebra engine. It parses Maxima-style
   syntax and supports exact rational arithmetic, symbolic simplification, expansion, factoring,
   differentiation, integration (including polynomial integration by parts, Appell F1 forms
-  for powers of `a + b*cosh(x)`, and `Ci`/`Si` for `cos(e^x)`/`sin(e^x)`), finite limits and
+  for powers of `a + b*cosh(x)`, `Ci`/`Si` for `cos(e^x)`/`sin(e^x)`, and a complex-analysis
+  suite: exact Gaussian arithmetic, `re`/`im`/`conj`/`abs`/`arg`/`polar`/`roots`/`allroots`,
+  Cauchy-Riemann checks, contour integration, residues, Laurent series, singularity
+  classification, Möbius/Joukowsky maps, domain coloring, fractals and conformal plots), finite limits and
   Taylor polynomials, solving single equations and systems (including nonlinear two-variable
   systems via resultants), numeric root finding (`nsolve`, `find_root`), first-order
   linear/separable ODEs and second-order constant-coefficient ODEs (`ode2`), matrices
@@ -113,6 +116,32 @@ color and a typeset legend entry; mixed 2D/3D plots remain separate. Result bloc
 code / Copy LaTeX and right-click Plot 2D/3D. Plot data is saved in notebook outputs and embedded
 in PDF and LaTeX exports.
 
+## Complex analysis
+
+The CAS includes the computational toolkit of the complex-analysis text:
+
+- **Complex arithmetic & functions**: exact Gaussian rationals, `%i`, principal `log`/`sqrt`/powers,
+  `re`/`im`/`conj`/`abs`/`arg`, `polar`/`rect`/`complex`/`cis`, `roots`/`nthroots`, and
+  `allroots`/`complex_roots` (Durand-Kerner).
+- **Plane geometry & calculus**: `riemann_sphere` and inverse, `complex_parts`,
+  `cauchy_riemann`, `analytic`/`holomorphic`, `complex_diff`, complex `limit`/`taylor`, and
+  `continuous`.
+- **Integration & singularities**: `contour_integral` with `circle`, `segment` and `polygon`
+  paths, `winding_number`, `residue`, `laurent`/`laurent_series`, `singularity` classes,
+  and `cauchy_integral`.
+- **Mappings & potentials**: `mobius`/`linear_fractional` and inverse, `joukowsky` and inverse,
+  `joukowsky_airfoil`, `uniform_flow`, `flow_around_circle` and `complex_potential`.
+- **Complex plots**: `domain_coloring`/`complex_plot` (phase hue + log-modulus shading with
+  branch cuts), `analytic_landscape` (`|f(z)|` surface), `mandelbrot_plot`, `julia_plot` and
+  `conformal_map` grid images.
+
+```maxima
+domain_coloring(z^2, [x, -2, 2], [y, -2, 2]);
+conformal_map(z^2, [x, -1, 1], [y, -1, 1]);
+residue(1/(z^2+1), z, %i);              /* -%i/2 */
+contour_integral(1/z, z, circle(0,1));  /* 2*pi*%i numerically */
+```
+
 ## Help, export and clipboard
 
 - **Help & commands** in the sidebar (or **Help** in the toolbar) opens the searchable in-app
@@ -128,7 +157,7 @@ cargo test -p mathcraft-cas                     # unit tests
 cargo test -p mathcraft-cas --test e2e_maxima   # compatibility against installed maxima
 ```
 
-`e2e_maxima.rs` runs 126 cases through both MathCraft and
+`e2e_maxima.rs` runs 136 cases through both MathCraft and
 `maxima --very-quiet --no-init`, then asks Maxima itself whether the two results are equivalent
 (`is(equal(...))`, with a `ratsimp(trigsimp(mc - mx)) = 0` fallback for scalar expressions).
 List results of equations are compared as sets because Maxima's root order can vary. If

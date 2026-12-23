@@ -565,6 +565,18 @@ fn latex_call(name: &str, args: &[Expr]) -> String {
             format!("\\left\\lceil {}\\right\\rceil", latex_expr(&args[0]))
         }
         "max" | "min" => format!("\\{}\\left({}\\right)", lname, arg_list(", ")),
+        "conj" | "conjugate" if args.len() == 1 => {
+            format!("\\overline{{{}}}", latex_expr(&args[0]))
+        }
+        "re" | "real" if args.len() == 1 => {
+            format!("\\operatorname{{Re}}\\left({}\\right)", latex_expr(&args[0]))
+        }
+        "im" | "imag" if args.len() == 1 => {
+            format!("\\operatorname{{Im}}\\left({}\\right)", latex_expr(&args[0]))
+        }
+        "arg" | "carg" | "principal_arg" | "argument" if args.len() == 1 => {
+            format!("\\operatorname{{Arg}}\\left({}\\right)", latex_expr(&args[0]))
+        }
         "appell_f1" if args.len() == 6 => {
             format!(
                 "F_{{1}}\\left({}; {}, {}; {}; {}, {}\\right)",

@@ -663,6 +663,57 @@ fn cases() -> Vec<Case> {
             setup: "MAXIMA:load(ode2)$",
             input: "ode2('diff(y,x,2)=2*x,y,x)",
         },
+        // Complex numbers and complex analysis
+        Case {
+            name: "complex real part",
+            setup: "",
+            input: "realpart(3+4*%i)",
+        },
+        Case {
+            name: "complex imaginary part",
+            setup: "",
+            input: "imagpart(3+4*%i)",
+        },
+        Case {
+            name: "complex conjugate",
+            setup: "",
+            input: "conjugate(3+4*%i)",
+        },
+        Case {
+            name: "complex modulus",
+            setup: "",
+            input: "abs(3+4*%i)",
+        },
+        Case {
+            name: "complex principal argument",
+            setup: "",
+            input: "carg(1+%i)",
+        },
+        Case {
+            name: "complex exponential identity",
+            setup: "",
+            input: "exp(%i*%pi/2)",
+        },
+        Case {
+            name: "complex principal logarithm",
+            setup: "",
+            input: "log(-1)",
+        },
+        Case {
+            name: "complex residue simple pole",
+            setup: "",
+            input: "residue(1/(z^2+1),z,%i)",
+        },
+        Case {
+            name: "complex residue higher pole",
+            setup: "",
+            input: "residue(exp(z)/z^3,z,0)",
+        },
+        Case {
+            name: "complex limit removable singularity",
+            setup: "",
+            input: "limit((z^2+1)/(z-%i),z,%i)",
+        },
     ]
 }
 

@@ -64,6 +64,9 @@ impl Plot2DData {
         }
         self.contours.extend(other.contours);
         self.points.extend(other.points);
+        if self.density.is_none() {
+            self.density = other.density;
+        }
     }
 }
 
@@ -93,6 +96,18 @@ pub struct Plot2DData {
     pub curves: Vec<Curve2D>,
     pub contours: Vec<ContourSegment>,
     pub points: Vec<PlotPoint2D>,
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
+    pub density: Option<DensityGrid>,
+}
+
+/// A precomputed raster image (domain coloring, fractals) drawn inside a 2D plot frame.
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Clone, Debug, PartialEq)]
+pub struct DensityGrid {
+    pub width: usize,
+    pub height: usize,
+    /// Row-major RGBA pixels, top row first.
+    pub rgba: Vec<u8>,
 }
 
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
