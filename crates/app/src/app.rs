@@ -121,6 +121,15 @@ enum Action {
     ExportPdf,
     ExportMarkdown,
     CopyLatex,
+    CopyToClipboard {
+        text: String,
+        message: String,
+    },
+    PlotResult {
+        cell_index: usize,
+        expression: String,
+        dimensions: u8,
+    },
 }
 
 pub struct MathCraftApp {
@@ -728,6 +737,44 @@ impl MathCraftApp {
                         }
                     }
                 }
+                Action::CopyToClipboard { text, message } => {
+                    self.ctx.copy_text(text);
+                    self.flash = Some(Flash {
+                        kind: FlashKind::Success,
+                        message,
+                    });
+                }
+                Action::PlotResult {
+                    cell_index,
+                    expression,
+                    dimensions,
+                } => {
+                    let source = if dimensions == 3 {
+                        format!("plot3d({expression}, [x, -6, 6], [y, -6, 6]);")
+                    } else {
+                        format!("plot2d({expression}, [x, -6, 6]);")
+                    };
+                    let active = self.active;
+                    let mut cell = Cell::input(source);
+                    Notebook::run_cell(&mut self.engine, &mut cell);
+                    let error = cell.error.clone();
+                    if let Some(notebook) = self.notebooks.get_mut(active) {
+                        let insert_at = (cell_index + 1).min(notebook.cells.len());
+                        notebook.cells.insert(insert_at, cell);
+                        notebook.ensure_ids();
+                        let _ = notebook::save_notebook(notebook);
+                    }
+                    self.flash = Some(match error {
+                        Some(error) => Flash {
+                            kind: FlashKind::Error,
+                            message: format!("Could not plot result: {error}"),
+                        },
+                        None => Flash {
+                            kind: FlashKind::Success,
+                            message: "Plotted result in a new input cell.".to_string(),
+                        },
+                    });
+                }
             }
         }
     }
@@ -1223,43 +1270,188 @@ impl MathCraftApp {
                                         .inner_margin(Margin::same(10))
                                         .show(ui, |ui| {
                                             ui.set_width(ui.available_width());
-                                            let count = cell.outputs.len();
                                             for (oi, out) in cell.outputs.iter().enumerate() {
                                                 if oi > 0 {
                                                     ui.add_space(6.0);
                                                 }
-                                                if out.kind == "status" {
-                                                    ui.label(
-                                                        RichText::new(out.text.clone())
-                                                            .size(body_size * 0.9)
-                                                            .color(palette.muted),
-                                                    );
-                                                } else if out.kind == "plot2d" || out.kind == "plot3d" {
-                                                    if let Some(spec) = &out.plot {
-                                                        crate::plot::show(
-                                                            ui,
-                                                            spec,
-                                                            &format!("{cell_id}-{oi}"),
-                                                            palette,
-                                                        );
-                                                    } else {
+                                                let block = ui.scope(|ui| {
+                                                    ui.set_width(ui.available_width());
+                                                    if out.kind == "result" {
+                                                        ui.horizontal(|ui| {
+                                                            ui.label(
+                                                                RichText::new("Result")
+                                                                    .size(body_size * 0.78)
+                                                                    .color(palette.faint),
+                                                            );
+                                                            ui.with_layout(
+                                                                Layout::right_to_left(Align::Center),
+                                                                |ui| {
+                                                                    if !out.latex.is_empty()
+                                                                        && Button::new("LaTeX")
+                                                                            .variant(Variant::GHOST)
+                                                                            .size(ControlSize::Sm)
+                                                                            .tight()
+                                                                            .id_salt((
+                                                                                cell_id.as_str(),
+                                                                                oi,
+                                                                                "latex",
+                                                                            ))
+                                                                            .show(ui)
+                                                                            .clicked()
+                                                                    {
+                                                                        actions.push(
+                                                                            Action::CopyToClipboard {
+                                                                                text: out.latex.clone(),
+                                                                                message: "Copied result LaTeX.".to_string(),
+                                                                            },
+                                                                        );
+                                                                    }
+                                                                    if !out.text.is_empty()
+                                                                        && Button::new("Copy")
+                                                                            .variant(Variant::GHOST)
+                                                                            .size(ControlSize::Sm)
+                                                                            .tight()
+                                                                            .id_salt((
+                                                                                cell_id.as_str(),
+                                                                                oi,
+                                                                                "copy",
+                                                                            ))
+                                                                            .show(ui)
+                                                                            .clicked()
+                                                                    {
+                                                                        actions.push(
+                                                                            Action::CopyToClipboard {
+                                                                                text: out.text.clone(),
+                                                                                message: "Copied result as code.".to_string(),
+                                                                            },
+                                                                        );
+                                                                    }
+                                                                },
+                                                            );
+                                                        });
+                                                        ui.add_space(2.0);
+                                                    }
+                                                    if out.kind == "status" {
                                                         ui.label(
                                                             RichText::new(out.text.clone())
                                                                 .size(body_size * 0.9)
                                                                 .color(palette.muted),
                                                         );
+                                                    } else if out.kind == "plot2d"
+                                                        || out.kind == "plot3d"
+                                                    {
+                                                        if let Some(spec) = &out.plot {
+                                                            crate::plot::show(
+                                                                ui,
+                                                                spec,
+                                                                &format!("{cell_id}-{oi}"),
+                                                                palette,
+                                                            );
+                                                        } else {
+                                                            ui.label(
+                                                                RichText::new(out.text.clone())
+                                                                    .size(body_size * 0.9)
+                                                                    .color(palette.muted),
+                                                            );
+                                                        }
+                                                    } else {
+                                                        math_render::formula(
+                                                            ui,
+                                                            &out.latex,
+                                                            &out.text,
+                                                            body_size * 1.02,
+                                                            palette.text,
+                                                            true,
+                                                        );
                                                     }
-                                                } else {
-                                                    let _ = count;
-                                                    math_render::formula(
-                                                        ui,
-                                                        &out.latex,
-                                                        &out.text,
-                                                        body_size * 1.02,
-                                                        palette.text,
-                                                        true,
-                                                    );
-                                                }
+                                                });
+                                                block.response.container_context_menu(|ui| {
+                                                    match out.kind.as_str() {
+                                                        "result" => {
+                                                            if !out.text.is_empty()
+                                                                && ui
+                                                                    .button("Copy result as code")
+                                                                    .clicked()
+                                                            {
+                                                                actions.push(
+                                                                    Action::CopyToClipboard {
+                                                                        text: out.text.clone(),
+                                                                        message: "Copied result as code."
+                                                                            .to_string(),
+                                                                    },
+                                                                );
+                                                                ui.close();
+                                                            }
+                                                            if !out.latex.is_empty()
+                                                                && ui
+                                                                    .button("Copy result as LaTeX")
+                                                                    .clicked()
+                                                            {
+                                                                actions.push(
+                                                                    Action::CopyToClipboard {
+                                                                        text: out.latex.clone(),
+                                                                        message: "Copied result LaTeX."
+                                                                            .to_string(),
+                                                                    },
+                                                                );
+                                                                ui.close();
+                                                            }
+                                                            ui.separator();
+                                                            if !out.text.is_empty()
+                                                                && ui.button("Plot 2D").clicked()
+                                                            {
+                                                                actions.push(Action::PlotResult {
+                                                                    cell_index: ci,
+                                                                    expression: out.text.clone(),
+                                                                    dimensions: 2,
+                                                                });
+                                                                ui.close();
+                                                            }
+                                                            if !out.text.is_empty()
+                                                                && ui.button("Plot 3D").clicked()
+                                                            {
+                                                                actions.push(Action::PlotResult {
+                                                                    cell_index: ci,
+                                                                    expression: out.text.clone(),
+                                                                    dimensions: 3,
+                                                                });
+                                                                ui.close();
+                                                            }
+                                                        }
+                                                        "status" => {
+                                                            if !out.text.is_empty()
+                                                                && ui.button("Copy text").clicked()
+                                                            {
+                                                                actions.push(
+                                                                    Action::CopyToClipboard {
+                                                                        text: out.text.clone(),
+                                                                        message: "Copied text.".to_string(),
+                                                                    },
+                                                                );
+                                                                ui.close();
+                                                            }
+                                                        }
+                                                        "plot2d" | "plot3d" => {
+                                                            let latex =
+                                                                crate::latex_export::output_to_latex(out);
+                                                            if !latex.trim().is_empty()
+                                                                && ui
+                                                                    .button("Copy plot as LaTeX")
+                                                                    .clicked()
+                                                            {
+                                                                actions.push(
+                                                                    Action::CopyToClipboard {
+                                                                        text: latex,
+                                                                        message: "Copied plot LaTeX."
+                                                                            .to_string(),
+                                                                    },
+                                                                );
+                                                                ui.close();
+                                                            }
+                                                        }
+                                                        _ => {}
+                                                    }
+                                                });
                                             }
                                         });
                                 }

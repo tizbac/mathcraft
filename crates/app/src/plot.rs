@@ -250,13 +250,18 @@ fn show_2d(ui: &mut Ui, data: &Plot2DData, id_salt: &str, palette: &Palette) {
         view.cy += delta.y as f64 / plot_rect.height().max(1.0) as f64 * view.span_y;
     }
     if response.hovered() {
-        let scroll = ui.input_mut(|i| {
-            let y = i.smooth_scroll_delta.y;
-            if y != 0.0 {
-                i.smooth_scroll_delta.y = 0.0;
-            }
-            y
-        });
+        let shift = ui.input(|i| i.modifiers.shift);
+        let scroll = if shift {
+            ui.input_mut(|i| {
+                let y = i.smooth_scroll_delta.y;
+                if y != 0.0 {
+                    i.smooth_scroll_delta.y = 0.0;
+                }
+                y
+            })
+        } else {
+            0.0
+        };
         if scroll != 0.0 {
             let factor = (-scroll as f64 * 0.0015).exp();
             view.span_x = (view.span_x * factor).clamp(1e-9, 1e12);
@@ -417,7 +422,7 @@ fn show_2d(ui: &mut Ui, data: &Plot2DData, id_salt: &str, palette: &Palette) {
     painter.text(
         pos2(rect.right() - 12.0, rect.bottom() - 10.0),
         Align2::RIGHT_CENTER,
-        "drag to pan · scroll to zoom · double-click to reset",
+        "drag to pan · Shift+scroll to zoom · double-click to reset",
         FontId::new(9.5, FontFamily::Proportional),
         palette.faint,
     );
@@ -465,13 +470,18 @@ fn show_3d(ui: &mut Ui, data: &Plot3DData, id_salt: &str, palette: &Palette) {
         view.pitch = (view.pitch + delta.y * 0.012).clamp(-1.45, 1.45);
     }
     if response.hovered() {
-        let scroll = ui.input_mut(|i| {
-            let y = i.smooth_scroll_delta.y;
-            if y != 0.0 {
-                i.smooth_scroll_delta.y = 0.0;
-            }
-            y
-        });
+        let shift = ui.input(|i| i.modifiers.shift);
+        let scroll = if shift {
+            ui.input_mut(|i| {
+                let y = i.smooth_scroll_delta.y;
+                if y != 0.0 {
+                    i.smooth_scroll_delta.y = 0.0;
+                }
+                y
+            })
+        } else {
+            0.0
+        };
         if scroll != 0.0 {
             view.zoom = (view.zoom * (-scroll * 0.0015).exp()).clamp(0.35, 5.0);
         }
@@ -643,7 +653,7 @@ fn show_3d(ui: &mut Ui, data: &Plot3DData, id_salt: &str, palette: &Palette) {
     painter.text(
         pos2(rect.right() - 12.0, rect.bottom() - 10.0),
         Align2::RIGHT_CENTER,
-        "drag to rotate · scroll to zoom · double-click to reset",
+        "drag to rotate · Shift+scroll to zoom · double-click to reset",
         FontId::new(9.5, FontFamily::Proportional),
         palette.faint,
     );

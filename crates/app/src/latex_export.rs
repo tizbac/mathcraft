@@ -532,7 +532,7 @@ fn plot_to_latex(spec: &PlotSpec) -> String {
     }
 }
 
-fn output_to_latex(out: &StoredOutput) -> String {
+pub(crate) fn output_to_latex(out: &StoredOutput) -> String {
     let mut result = String::new();
     match out.kind.as_str() {
         "status" => {
