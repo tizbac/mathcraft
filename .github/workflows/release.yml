@@ -78,9 +78,43 @@ jobs:
             dist/release/mathcraft-*-linux-x86_64.tar.gz
           if-no-files-found: error
 
+  windows:
+    name: Windows installer and portable
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          $nsis = @("C:\Program Files (x86)\NSIS\makensis.exe", "C:\Program Files\NSIS\makensis.exe") |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $nsis) {
+            choco install nsis -y --no-progress
+          }
+          $dirs = @("C:\Program Files (x86)\NSIS", "C:\Program Files\NSIS") |
+            Where-Object { Test-Path (Join-Path $_ "makensis.exe") }
+          if (-not $dirs) { throw "NSIS (makensis) not found after install" }
+          Add-Content -Path $env:GITHUB_PATH -Value $dirs[0]
+      - name: Build Windows binaries
+        run: cargo build --release --locked -p mathcraft -p mathcraft-cas
+      - name: Build NSIS installer and portable zip
+        run: pwsh -File scripts/package-windows.ps1 -SkipBuild
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mathcraft-windows
+          path: |
+            dist/release/mathcraft-*-windows-x86_64-setup.exe
+            dist/release/mathcraft-*-windows-x86_64-portable.zip
+          if-no-files-found: error
+
   publish:
     name: Publish GitHub release
-    needs: [web, linux]
+    needs: [web, linux, windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -92,13 +126,17 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
-      - name: Upload release assets
+      - name: Prepare combined checksums and upload release assets
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          shopt -s globstar nullglob
-          mapfile -t files < <(find dist -type f | sort)
+          mkdir -p release-assets
+          find dist -type f ! -name SHA256SUMS.txt -exec cp {} release-assets/ \;
+          cd release-assets
+          find . -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS.txt
+          mapfile -t files < <(find . -maxdepth 1 -type f | sort)
           test "${#files[@]}" -gt 0
           tag="${GITHUB_REF_NAME}"
           gh release view "$tag" >/dev/null 2>&1 || \

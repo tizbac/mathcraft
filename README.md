@@ -71,11 +71,22 @@ The script stages a FHS tree under `packaging/linux` and uses `nfpm` for deb/rpm
 `appimagetool`/type2-runtime downloads for the AppImage. Packages contain `mathcraft` and the
 `mathcraft-cas` command-line engine, a desktop entry, AppStream metadata and hicolor icons.
 
+Windows packages are built with:
+
+```powershell
+pwsh -File scripts/package-windows.ps1   # NSIS installer .exe + portable .zip in dist/release/
+```
+
+The installer is per-user, creates Start Menu/Desktop shortcuts, registers `.mthc` notebooks and
+includes an uninstaller; the portable zip holds `mathcraft.exe`, `mathcraft-cas.exe`, README and
+license.
+
 GitHub Actions workflows live in `.github/workflows/`:
 
 - `ci.yml` — runs the Maxima compatibility e2e suite and app tests, builds the WebAssembly zip,
   and builds Linux packages on every push/PR.
-- `release.yml` — builds the same artifacts on `v*` tags and attaches them to the GitHub release.
+- `release.yml` — builds the WebAssembly, Linux and Windows artifacts on `v*` tags and attaches
+  them to the GitHub release with a combined `SHA256SUMS.txt`.
 
 ## Plotting
 
