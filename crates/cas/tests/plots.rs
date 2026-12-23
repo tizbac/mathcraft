@@ -106,3 +106,33 @@ fn sqrt_branches_reach_domain_boundaries() {
         assert!((max - bound).abs() < 1e-5, "max {max} != {bound}");
     }
 }
+
+#[test]
+fn plot3d_sqrt_sheets_meet_at_domain_boundaries() {
+    let mut e = Engine::new();
+    let PlotSpec::Plot3D(data) =
+        plot(
+            &mut e,
+            "plot3d([-sqrt(-x^2 + 0.5), sqrt(-x^2 + 0.5)], [x, -6, 6], [y, -6, 6]);",
+        )
+    else {
+        panic!("expected 3d plot");
+    };
+    assert_eq!(data.meshes.len(), 2);
+    let bound = 0.5_f64.sqrt();
+    for mesh in &data.meshes {
+        assert!(!mesh.triangles.is_empty());
+        let xs: Vec<f64> = mesh.vertices.iter().map(|v| v[0]).collect();
+        let min_x = xs.iter().cloned().fold(f64::INFINITY, f64::min);
+        let max_x = xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        assert!((min_x + bound).abs() < 1e-5, "min_x={min_x}");
+        assert!((max_x - bound).abs() < 1e-5, "max_x={max_x}");
+        let edge_z = mesh
+            .vertices
+            .iter()
+            .filter(|v| (v[0].abs() - bound).abs() < 1e-4)
+            .map(|v| v[2].abs())
+            .fold(f64::INFINITY, f64::min);
+        assert!(edge_z < 1e-4, "sheet does not reach z=0 at boundary: {edge_z}");
+    }
+}

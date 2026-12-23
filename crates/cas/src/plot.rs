@@ -419,40 +419,96 @@ pub fn sample_surface_3d(
         return Mesh3D::default();
     }
     let n = grid.clamp(10, 90);
-    let mut vertices = Vec::new();
-    let mut index_grid: Vec<Option<u32>> = Vec::with_capacity(n * n);
-    for j in 0..n {
-        let y = y_min + (y_max - y_min) * j as f64 / (n - 1) as f64;
-        for i in 0..n {
-            let x = x_min + (x_max - x_min) * i as f64 / (n - 1) as f64;
-            let z = eval2(f, x_var, x, y_var, y).filter(|z| z.is_finite() && z.abs() < 1e9);
-            if let Some(z) = z {
-                let idx = vertices.len() as u32;
-                vertices.push(r6p3([x, y, z]));
-                index_grid.push(Some(idx));
-            } else {
-                index_grid.push(None);
-            }
+    let xs: Vec<f64> = (0..n)
+        .map(|i| x_min + (x_max - x_min) * i as f64 / (n - 1) as f64)
+        .collect();
+    let ys: Vec<f64> = (0..n)
+        .map(|j| y_min + (y_max - y_min) * j as f64 / (n - 1) as f64)
+        .collect();
+    let mut values: Vec<Option<f64>> = vec![None; n * n];
+    for (j, &y) in ys.iter().enumerate() {
+        for (i, &x) in xs.iter().enumerate() {
+            values[j * n + i] = eval2(f, x_var, x, y_var, y)
+                .filter(|z| z.is_finite() && z.abs() < 1e9);
         }
     }
-    let mut triangles = Vec::new();
+
+    // Bisect a grid edge between a valid and an undefined point so the mesh reaches
+    // a domain boundary (for example the equator of sqrt(0.5 - x^2)).
+    let edge_boundary = |x0: f64, y0: f64, z0: f64, x1: f64, y1: f64| -> Option<[f64; 3]> {
+        let (mut vx, mut vy, mut vz) = (x0, y0, z0);
+        let (mut ix, mut iy) = (x1, y1);
+        for _ in 0..48 {
+            let mx = (vx + ix) * 0.5;
+            let my = (vy + iy) * 0.5;
+            if (mx == vx && my == vy) || (mx == ix && my == iy) {
+                break;
+            }
+            match eval2(f, x_var, mx, y_var, my).filter(|z| z.is_finite() && z.abs() < 1e9) {
+                Some(z) => {
+                    vx = mx;
+                    vy = my;
+                    vz = z;
+                }
+                None => {
+                    ix = mx;
+                    iy = my;
+                }
+            }
+        }
+        Some(r6p3([vx, vy, vz]))
+    };
+
+    let mut builder = MeshBuilder::new();
     for j in 0..n.saturating_sub(1) {
         for i in 0..n.saturating_sub(1) {
-            let a = index_grid[j * n + i];
-            let b = index_grid[j * n + i + 1];
-            let c = index_grid[(j + 1) * n + i + 1];
-            let d = index_grid[(j + 1) * n + i];
-            if let (Some(a), Some(b), Some(c), Some(d)) = (a, b, c, d) {
-                triangles.push([a, b, c]);
-                triangles.push([a, c, d]);
+            let positions = [
+                [xs[i], ys[j]],
+                [xs[i + 1], ys[j]],
+                [xs[i + 1], ys[j + 1]],
+                [xs[i], ys[j + 1]],
+            ];
+            let corners = [
+                values[j * n + i],
+                values[j * n + i + 1],
+                values[(j + 1) * n + i + 1],
+                values[(j + 1) * n + i],
+            ];
+            if corners.iter().all(Option::is_none) {
+                continue;
+            }
+            let mut polygon: Vec<[f64; 3]> = Vec::with_capacity(6);
+            for edge in 0..4 {
+                let a = edge;
+                let b = (edge + 1) % 4;
+                let [ax, ay] = positions[a];
+                let [bx, by] = positions[b];
+                match (corners[a], corners[b]) {
+                    (Some(_za), Some(zb)) => {
+                        polygon.push(r6p3([bx, by, zb]));
+                    }
+                    (Some(za), None) => {
+                        if let Some(point) = edge_boundary(ax, ay, za, bx, by) {
+                            polygon.push(point);
+                        }
+                    }
+                    (None, Some(zb)) => {
+                        if let Some(point) = edge_boundary(bx, by, zb, ax, ay) {
+                            polygon.push(point);
+                        }
+                        polygon.push(r6p3([bx, by, zb]));
+                    }
+                    (None, None) => {}
+                }
+            }
+            if polygon.len() >= 3 {
+                for k in 1..polygon.len() - 1 {
+                    builder.triangle(polygon[0], polygon[k], polygon[k + 1]);
+                }
             }
         }
     }
-    Mesh3D {
-        label: String::new(),
-        vertices,
-        triangles,
-    }
+    builder.finish(String::new())
 }
 
 struct MeshBuilder {
