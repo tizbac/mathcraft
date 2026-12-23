@@ -3,6 +3,7 @@
 //! The native binary in `src/main.rs` and the browser shell in `crates/web` share this crate.
 
 pub mod app;
+pub mod help;
 pub mod math_render;
 pub mod notebook;
 pub mod plot;

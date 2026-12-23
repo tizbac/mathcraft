@@ -117,6 +117,7 @@ enum Action {
     ExportNotebook,
     RestartKernel,
     SaveHost,
+    SetHelp(bool),
 }
 
 pub struct MathCraftApp {
@@ -127,6 +128,8 @@ pub struct MathCraftApp {
     active: usize,
     flash: Option<Flash>,
     confirm_delete: Option<String>,
+    show_help: bool,
+    help_query: String,
     edited_this_pass: bool,
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     ctx: Context,
@@ -199,6 +202,8 @@ impl MathCraftApp {
             active: 0,
             flash,
             confirm_delete: None,
+            show_help: false,
+            help_query: String::new(),
             edited_this_pass: false,
             ctx: ctx.clone(),
             hosted,
@@ -223,6 +228,7 @@ impl MathCraftApp {
                 self.active = 0;
                 self.engine.reset();
                 self.confirm_delete = None;
+                self.show_help = false;
                 self.flash = None;
                 self.host_saved_json = json;
                 self.host_save_requested = false;
@@ -330,6 +336,7 @@ impl MathCraftApp {
                 self.active = self.notebooks.len() - 1;
                 self.engine.reset();
                 self.confirm_delete = None;
+                self.show_help = false;
                 self.flash = Some(Flash {
                     kind: FlashKind::Success,
                     message: format!("Imported \u{201c}{}\u{201d}.", title),
@@ -448,6 +455,7 @@ impl MathCraftApp {
                         self.active = self.notebooks.len() - 1;
                         self.engine.reset();
                         self.confirm_delete = None;
+                        self.show_help = false;
                     }
                 }
                 Action::SelectNotebook(index) => {
@@ -455,6 +463,7 @@ impl MathCraftApp {
                         self.active = index;
                         self.engine.reset();
                         self.confirm_delete = None;
+                        self.show_help = false;
                     }
                 }
                 Action::RequestDeleteNotebook => {
@@ -567,6 +576,9 @@ impl MathCraftApp {
                 Action::SaveHost => {
                     self.host_save_requested = true;
                 }
+                Action::SetHelp(show) => {
+                    self.show_help = show;
+                }
             }
         }
     }
@@ -632,6 +644,21 @@ impl MathCraftApp {
                             .clicked()
                         {
                             actions.push(Action::ImportNotebook);
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(12.0);
+                        if Button::new("Help & commands")
+                            .variant(if self.show_help {
+                                Variant::look(Emphasis::Soft, Tone::Accent)
+                            } else {
+                                Variant::SECONDARY
+                            })
+                            .show(ui)
+                            .clicked()
+                        {
+                            actions.push(Action::SetHelp(true));
                         }
                     });
                     ui.add_space(10.0);
@@ -754,6 +781,12 @@ impl MathCraftApp {
 
     fn draw_main(&mut self, ui: &mut Ui, palette: &Palette, actions: &mut Vec<Action>) {
         let body_size = Env::of(ui).tokens.typography.body.size.max(12.0);
+        if self.show_help {
+            if crate::help::show(ui, palette, &mut self.help_query, body_size) {
+                actions.push(Action::SetHelp(false));
+            }
+            return;
+        }
         let active = self.active;
         let Some(notebook) = self.notebooks.get_mut(active) else {
             return;
@@ -831,6 +864,13 @@ impl MathCraftApp {
                 .clicked()
             {
                 actions.push(Action::ExportNotebook);
+            }
+            if Button::new("Help")
+                .variant(Variant::SECONDARY)
+                .show(ui)
+                .clicked()
+            {
+                actions.push(Action::SetHelp(true));
             }
             if !self.hosted
                 && Button::new("Delete")
