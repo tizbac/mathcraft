@@ -67,7 +67,7 @@ pub const SECTIONS: &[HelpSection] = &[
             ),
             entry!(
                 "Plot interaction",
-                "2D plots: drag to pan, Shift+scroll to zoom, hover for coordinates, double-click to reset. 3D plots: drag to rotate, Shift+scroll to zoom, double-click to reset. Legends identify every curve or surface. Right-click a result block to copy its code or LaTeX, or plot it in 2D/3D.",
+                "2D plots: drag to pan, Shift+scroll to zoom, hover for coordinates, or use the Reset, Box zoom and Uniform buttons. 3D plots: drag to rotate, Shift+scroll to zoom, or press Reset. Double-click also resets. Legends identify every curve or surface. Right-click a result block to copy its code or LaTeX, or plot it in 2D/3D.",
                 "plot2d([sin(x), cos(x)], [x, -6, 6]);"
             ),
         ],

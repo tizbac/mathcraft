@@ -2,8 +2,8 @@
 
 use craft::egui::epaint::{Mesh, Vertex};
 use craft::egui::{
-    Align2, Color32, CornerRadius, FontFamily, FontId, Id, Painter, Pos2, Rect, Response, Sense,
-    Shape, Stroke, StrokeKind, Ui, pos2, vec2,
+    Align2, Color32, CornerRadius, FontFamily, FontId, Id, Painter, PointerButton, Pos2, Rect,
+    Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 use mathcraft_cas::plot::{Plot2DData, Plot3DData, PlotSpec};
 
@@ -16,6 +16,9 @@ struct View2D {
     span_x: f64,
     span_y: f64,
     valid: bool,
+    uniform: bool,
+    box_zoom: bool,
+    box_start: Option<Pos2>,
 }
 
 impl Default for View2D {
@@ -26,6 +29,9 @@ impl Default for View2D {
             span_x: 2.0,
             span_y: 2.0,
             valid: false,
+            uniform: false,
+            box_zoom: false,
+            box_start: None,
         }
     }
 }
@@ -42,6 +48,9 @@ impl View2D {
             span_x: (x1 - x0).abs().max(1e-6),
             span_y: (y1 - y0).abs().max(1e-6),
             valid: true,
+            uniform: false,
+            box_zoom: false,
+            box_start: None,
         }
     }
 }
@@ -214,6 +223,102 @@ pub(crate) fn show(ui: &mut Ui, spec: &PlotSpec, id_salt: &str, palette: &Palett
     }
 }
 
+fn apply_uniform_2d(view: &mut View2D, plot_rect: Rect) {
+    let width = plot_rect.width().max(1.0) as f64;
+    let height = plot_rect.height().max(1.0) as f64;
+    let scale = (view.span_x / width).max(view.span_y / height);
+    view.span_x = (scale * width).clamp(1e-9, 1e12);
+    view.span_y = (scale * height).clamp(1e-9, 1e12);
+}
+
+fn reset_view_2d(view: &mut View2D, data: &Plot2DData, plot_rect: Rect) {
+    let uniform = view.uniform;
+    let box_zoom = view.box_zoom;
+    *view = View2D::from_data(data);
+    view.uniform = uniform;
+    view.box_zoom = box_zoom;
+    if uniform {
+        apply_uniform_2d(view, plot_rect);
+    }
+}
+
+fn apply_box_zoom_2d(view: &mut View2D, plot_rect: Rect, start: Pos2, end: Pos2) {
+    let selection = Rect::from_two_pos(start, end).intersect(plot_rect);
+    if selection.width() <= 4.0 || selection.height() <= 4.0 {
+        return;
+    }
+    let x0 = view.cx - view.span_x * 0.5;
+    let x1 = view.cx + view.span_x * 0.5;
+    let y0 = view.cy - view.span_y * 0.5;
+    let y1 = view.cy + view.span_y * 0.5;
+    let nx0 = x0
+        + ((selection.left() - plot_rect.left()) / plot_rect.width()) as f64 * (x1 - x0);
+    let nx1 = x0
+        + ((selection.right() - plot_rect.left()) / plot_rect.width()) as f64 * (x1 - x0);
+    let ny1 = y0
+        + ((plot_rect.bottom() - selection.top()) / plot_rect.height()) as f64 * (y1 - y0);
+    let ny0 = y0
+        + ((plot_rect.bottom() - selection.bottom()) / plot_rect.height()) as f64 * (y1 - y0);
+    view.cx = (nx0 + nx1) * 0.5;
+    view.cy = (ny0 + ny1) * 0.5;
+    view.span_x = (nx1 - nx0).abs().clamp(1e-9, 1e12);
+    view.span_y = (ny1 - ny0).abs().clamp(1e-9, 1e12);
+    if view.uniform {
+        apply_uniform_2d(view, plot_rect);
+    }
+}
+
+fn button_rect(x: f32, y: f32, label: &str) -> Rect {
+    let width = label.chars().count() as f32 * 6.1 + 16.0;
+    Rect::from_min_size(pos2(x, y), vec2(width, 20.0))
+}
+
+fn paint_plot_button(
+    painter: &Painter,
+    rect: Rect,
+    label: &str,
+    active: bool,
+    hovered: bool,
+    palette: &Palette,
+) {
+    let fill = if active {
+        palette.accent
+    } else if hovered {
+        palette.raised
+    } else {
+        alpha(palette.panel, 0.92)
+    };
+    let text_color = if active { palette.on_accent } else { palette.text };
+    painter.rect_filled(rect, CornerRadius::same(4), fill);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(4),
+        Stroke::new(1.0, if active { palette.accent } else { palette.border }),
+        StrokeKind::Inside,
+    );
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::new(10.0, FontFamily::Proportional),
+        text_color,
+    );
+}
+
+fn consume_shift_scroll(ui: &Ui, response: &Response) -> f32 {
+    if !response.hovered() || !ui.input(|i| i.modifiers.shift) {
+        return 0.0;
+    }
+    ui.input_mut(|i| {
+        // egui turns Shift+vertical wheel into horizontal scroll, so read both axes.
+        let delta = i.smooth_scroll_delta.x + i.smooth_scroll_delta.y;
+        if delta != 0.0 {
+            i.smooth_scroll_delta = Vec2::ZERO;
+        }
+        delta
+    })
+}
+
 fn show_2d(ui: &mut Ui, data: &Plot2DData, id_salt: &str, palette: &Palette) {
     let width = ui.available_width().max(260.0);
     let height = (width * 0.56).clamp(280.0, 430.0);
@@ -241,30 +346,78 @@ fn show_2d(ui: &mut Ui, data: &Plot2DData, id_salt: &str, palette: &Palette) {
         state.clone()
     });
 
-    if response.double_clicked() {
-        view = View2D::from_data(data);
+    let btn_y = plot_rect.top() + 8.0;
+    let reset_rect = button_rect(plot_rect.left() + 8.0, btn_y, "Reset");
+    let box_rect = button_rect(reset_rect.right() + 4.0, btn_y, "Box zoom");
+    let uniform_rect = button_rect(box_rect.right() + 4.0, btn_y, "Uniform");
+    let reset_resp = ui.interact(
+        reset_rect,
+        Id::unique(("mathcraft-plot2d-reset", id_salt)),
+        Sense::click(),
+    );
+    let box_resp = ui.interact(
+        box_rect,
+        Id::unique(("mathcraft-plot2d-box", id_salt)),
+        Sense::click(),
+    );
+    let uniform_resp = ui.interact(
+        uniform_rect,
+        Id::unique(("mathcraft-plot2d-uniform", id_salt)),
+        Sense::click(),
+    );
+    if reset_resp.clicked() {
+        reset_view_2d(&mut view, data, plot_rect);
     }
-    if response.dragged() {
+    if box_resp.clicked() {
+        view.box_zoom = !view.box_zoom;
+        view.box_start = None;
+    }
+    if uniform_resp.clicked() {
+        view.uniform = !view.uniform;
+        if view.uniform {
+            apply_uniform_2d(&mut view, plot_rect);
+        }
+    }
+    let over_controls = response
+        .interact_pointer_pos()
+        .is_some_and(|p| reset_rect.contains(p) || box_rect.contains(p) || uniform_rect.contains(p));
+
+    if response.double_clicked() && !over_controls {
+        reset_view_2d(&mut view, data, plot_rect);
+    }
+    if view.box_zoom {
+        if response.is_pointer_button_down_on() {
+            if view.box_start.is_none() {
+                let pressed = ui
+                    .input(|i| i.pointer.press_origin())
+                    .or_else(|| response.interact_pointer_pos());
+                if let Some(pos) = pressed {
+                    if plot_rect.contains(pos) {
+                        view.box_start = Some(pos);
+                    }
+                }
+            }
+        } else if let Some(start) = view.box_start.take() {
+            let end = response
+                .interact_pointer_pos()
+                .or_else(|| ui.input(|i| i.pointer.latest_pos()));
+            if let Some(end) = end {
+                apply_box_zoom_2d(&mut view, plot_rect, start, end);
+            }
+        }
+    } else if response.dragged_by(PointerButton::Primary) && !over_controls {
         let delta = response.drag_delta();
         view.cx -= delta.x as f64 / plot_rect.width().max(1.0) as f64 * view.span_x;
         view.cy += delta.y as f64 / plot_rect.height().max(1.0) as f64 * view.span_y;
     }
-    if response.hovered() {
-        let shift = ui.input(|i| i.modifiers.shift);
-        let scroll = if shift {
-            ui.input_mut(|i| {
-                let y = i.smooth_scroll_delta.y;
-                if y != 0.0 {
-                    i.smooth_scroll_delta.y = 0.0;
-                }
-                y
-            })
+    let scroll = consume_shift_scroll(ui, &response);
+    if scroll != 0.0 {
+        let factor = (-scroll as f64 * 0.0015).exp();
+        view.span_x = (view.span_x * factor).clamp(1e-9, 1e12);
+        if view.uniform {
+            let aspect = plot_rect.height().max(1.0) as f64 / plot_rect.width().max(1.0) as f64;
+            view.span_y = (view.span_x * aspect).clamp(1e-9, 1e12);
         } else {
-            0.0
-        };
-        if scroll != 0.0 {
-            let factor = (-scroll as f64 * 0.0015).exp();
-            view.span_x = (view.span_x * factor).clamp(1e-9, 1e12);
             view.span_y = (view.span_y * factor).clamp(1e-9, 1e12);
         }
     }
@@ -419,10 +572,56 @@ fn show_2d(ui: &mut Ui, data: &Plot2DData, id_salt: &str, palette: &Palette) {
             );
         }
     }
+    if view.box_zoom {
+        if let (Some(start), Some(end)) = (
+            view.box_start,
+            response.interact_pointer_pos().or_else(|| response.hover_pos()),
+        ) {
+            let selection = Rect::from_two_pos(start, end).intersect(plot_rect);
+            if selection.width() > 1.0 && selection.height() > 1.0 {
+                painter.rect_filled(selection, CornerRadius::ZERO, alpha(palette.accent, 0.16));
+                painter.rect_stroke(
+                    selection,
+                    CornerRadius::ZERO,
+                    Stroke::new(1.0, palette.accent),
+                    StrokeKind::Inside,
+                );
+            }
+        }
+    }
+    paint_plot_button(
+        &painter,
+        reset_rect,
+        "Reset",
+        false,
+        reset_resp.hovered(),
+        palette,
+    );
+    paint_plot_button(
+        &painter,
+        box_rect,
+        "Box zoom",
+        view.box_zoom,
+        box_resp.hovered(),
+        palette,
+    );
+    paint_plot_button(
+        &painter,
+        uniform_rect,
+        "Uniform",
+        view.uniform,
+        uniform_resp.hovered(),
+        palette,
+    );
+    let hint = if view.box_zoom {
+        "drag to select zoom box · Shift+scroll to zoom · double-click to reset"
+    } else {
+        "drag to pan · Shift+scroll to zoom · double-click to reset"
+    };
     painter.text(
         pos2(rect.right() - 12.0, rect.bottom() - 10.0),
         Align2::RIGHT_CENTER,
-        "drag to pan · Shift+scroll to zoom · double-click to reset",
+        hint,
         FontId::new(9.5, FontFamily::Proportional),
         palette.faint,
     );
@@ -458,33 +657,35 @@ fn show_3d(ui: &mut Ui, data: &Plot3DData, id_salt: &str, palette: &Palette) {
         }
         state.clone()
     });
-    if response.double_clicked() {
+    let reset_rect = button_rect(plot_rect.left() + 6.0, plot_rect.top() + 6.0, "Reset");
+    let reset_resp = ui.interact(
+        reset_rect,
+        Id::unique(("mathcraft-plot3d-reset", id_salt)),
+        Sense::click(),
+    );
+    if reset_resp.clicked()
+        || (response.double_clicked()
+            && !response
+                .interact_pointer_pos()
+                .is_some_and(|pos| reset_rect.contains(pos)))
+    {
         view = View3D {
             valid: true,
             ..View3D::default()
         };
     }
-    if response.dragged() {
+    if response.dragged_by(PointerButton::Primary)
+        && !response
+            .interact_pointer_pos()
+            .is_some_and(|pos| reset_rect.contains(pos))
+    {
         let delta = response.drag_delta();
         view.yaw += delta.x * 0.012;
         view.pitch = (view.pitch + delta.y * 0.012).clamp(-1.45, 1.45);
     }
-    if response.hovered() {
-        let shift = ui.input(|i| i.modifiers.shift);
-        let scroll = if shift {
-            ui.input_mut(|i| {
-                let y = i.smooth_scroll_delta.y;
-                if y != 0.0 {
-                    i.smooth_scroll_delta.y = 0.0;
-                }
-                y
-            })
-        } else {
-            0.0
-        };
-        if scroll != 0.0 {
-            view.zoom = (view.zoom * (-scroll * 0.0015).exp()).clamp(0.35, 5.0);
-        }
+    let scroll = consume_shift_scroll(ui, &response);
+    if scroll != 0.0 {
+        view.zoom = (view.zoom * (-scroll * 0.0015).exp()).clamp(0.35, 5.0);
     }
     ui.ctx()
         .data_mut(|d| *d.get_temp_mut_or_default::<View3D>(id) = view.clone());
@@ -650,6 +851,14 @@ fn show_3d(ui: &mut Ui, data: &Plot3DData, id_salt: &str, palette: &Palette) {
         FontId::new(12.5, FontFamily::Proportional),
         palette.text,
     );
+    paint_plot_button(
+        &painter,
+        reset_rect,
+        "Reset",
+        false,
+        reset_resp.hovered(),
+        palette,
+    );
     painter.text(
         pos2(rect.right() - 12.0, rect.bottom() - 10.0),
         Align2::RIGHT_CENTER,
@@ -662,3 +871,60 @@ fn show_3d(ui: &mut Ui, data: &Plot3DData, id_salt: &str, palette: &Palette) {
 
 #[allow(dead_code)]
 fn _plot_response_type(_: Response) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mathcraft_cas::plot::Plot2DData;
+
+    fn sample_plot() -> Plot2DData {
+        Plot2DData {
+            title: String::new(),
+            x_min: -6.0,
+            x_max: 6.0,
+            y_min: -2.0,
+            y_max: 2.0,
+            curves: Vec::new(),
+            contours: Vec::new(),
+            points: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn uniform_scale_matches_pixel_aspect() {
+        let plot = sample_plot();
+        let mut view = View2D::from_data(&plot);
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(700.0, 328.0));
+        view.uniform = true;
+        apply_uniform_2d(&mut view, rect);
+        let sx = view.span_x / rect.width() as f64;
+        let sy = view.span_y / rect.height() as f64;
+        assert!((sx - sy).abs() < 1e-12, "sx={sx} sy={sy}");
+    }
+
+    #[test]
+    fn box_zoom_maps_selection_to_world_coordinates() {
+        let plot = sample_plot();
+        let mut view = View2D::from_data(&plot);
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 400.0));
+        apply_box_zoom_2d(&mut view, rect, pos2(150.0, 100.0), pos2(450.0, 300.0));
+        assert!((view.span_x - 6.0).abs() < 1e-9, "span_x={}", view.span_x);
+        assert!((view.span_y - 2.0).abs() < 1e-9, "span_y={}", view.span_y);
+        assert!(view.cx.abs() < 1e-9 && view.cy.abs() < 1e-9);
+    }
+
+    #[test]
+    fn reset_restores_original_bounds_but_keeps_modes() {
+        let plot = sample_plot();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 400.0));
+        let mut view = View2D::from_data(&plot);
+        view.uniform = true;
+        view.box_zoom = true;
+        apply_box_zoom_2d(&mut view, rect, pos2(150.0, 100.0), pos2(450.0, 300.0));
+        reset_view_2d(&mut view, &plot, rect);
+        assert!(view.uniform && view.box_zoom);
+        let sx = view.span_x / rect.width() as f64;
+        let sy = view.span_y / rect.height() as f64;
+        assert!((sx - sy).abs() < 1e-12);
+    }
+}

@@ -93,9 +93,11 @@ implicit_plot3d(x^2 + y^2 + z^2 = 4, [x, -3, 3], [y, -3, 3], [z, -3, 3]);  /* 3D
 parametric_plot3d([cos(t), sin(t), t/4], [t, 0, 8*%pi]);                   /* space curve */
 ```
 
-2D plots support drag-to-pan, Shift+wheel zoom, hover coordinates, legends and double-click reset.
-3D plots support drag-to-rotate, Shift+wheel zoom, shaded triangle meshes, bounding boxes/axes and
-double-click reset. Result blocks support Copy code / Copy LaTeX and right-click Plot 2D/3D. Plot data is saved in notebook outputs and embedded in PDF and LaTeX exports.
+2D plots support drag-to-pan, Shift+wheel zoom, hover coordinates, legends, Reset, Box zoom and
+Uniform-axis buttons, plus double-click reset. 3D plots support drag-to-rotate, Shift+wheel zoom,
+Reset, shaded triangle meshes, bounding boxes/axes and double-click reset. Result blocks support
+Copy code / Copy LaTeX and right-click Plot 2D/3D. Plot data is saved in notebook outputs and
+embedded in PDF and LaTeX exports.
 
 ## Help, export and clipboard
 
