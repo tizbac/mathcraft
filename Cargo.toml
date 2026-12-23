@@ -18,8 +18,10 @@ log = "0.4"
 env_logger = "0.11"
 web-time = "1.1"
 rfd = "0.18"
+ttf-parser = "0.25.1"
 
 [patch.crates-io]
+krilla = { git = "https://github.com/storytold/craft-libs", rev = "4be7bed28a06e3b2725c44e2ba59058a7bb6044c" }
 ecolor = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
 emath = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }
 epaint = { git = "https://github.com/storytold/egui.git", rev = "3825167ffcd80f99c1c72993f084d7cd86c50ba9" }

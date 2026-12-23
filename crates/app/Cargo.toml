@@ -17,13 +17,14 @@ path = "src/main.rs"
 
 [dependencies]
 mathcraft-cas = { workspace = true, features = ["serde"] }
-craft = { workspace = true, features = ["ui", "settings", "math", "web-host"] }
+craft = { workspace = true, features = ["ui", "settings", "math", "web-host", "pdf-write-simple-text"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }
 env_logger = { workspace = true }
 web-time = { workspace = true }
 rfd = { workspace = true }
+ttf-parser = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 craft = { workspace = true, features = ["ui-app"] }

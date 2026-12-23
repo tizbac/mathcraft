@@ -118,6 +118,7 @@ enum Action {
     RestartKernel,
     SaveHost,
     SetHelp(bool),
+    ExportPdf,
 }
 
 pub struct MathCraftApp {
@@ -579,6 +580,78 @@ impl MathCraftApp {
                 Action::SetHelp(show) => {
                     self.show_help = show;
                 }
+                Action::ExportPdf => {
+                    let Some(notebook) = self.active_notebook().cloned() else {
+                        continue;
+                    };
+                    let bytes = match crate::pdf_export::notebook_to_pdf(&notebook) {
+                        Ok(bytes) => bytes,
+                        Err(error) => {
+                            self.flash = Some(Flash {
+                                kind: FlashKind::Error,
+                                message: format!("PDF export failed: {error}"),
+                            });
+                            continue;
+                        }
+                    };
+                    let safe_title: String = notebook
+                        .title
+                        .chars()
+                        .map(|c| {
+                            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ' ' {
+                                c
+                            } else {
+                                '_'
+                            }
+                        })
+                        .collect();
+                    let title = safe_title.trim();
+                    let filename = format!(
+                        "{}.pdf",
+                        if title.is_empty() { "MathCraft notebook" } else { title }
+                    );
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        let picked = rfd::FileDialog::new()
+                            .add_filter("PDF document", &["pdf"])
+                            .set_title("Export notebook as PDF")
+                            .set_file_name(&filename)
+                            .save_file();
+                        if let Some(path) = picked {
+                            match std::fs::write(&path, bytes) {
+                                Ok(()) => {
+                                    self.flash = Some(Flash {
+                                        kind: FlashKind::Success,
+                                        message: format!("Exported PDF to {}.", path.display()),
+                                    });
+                                }
+                                Err(error) => {
+                                    self.flash = Some(Flash {
+                                        kind: FlashKind::Error,
+                                        message: format!("could not write {}: {error}", path.display()),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        match notebook::download_bytes(&filename, "application/pdf", &bytes) {
+                            Ok(()) => {
+                                self.flash = Some(Flash {
+                                    kind: FlashKind::Success,
+                                    message: format!("Downloaded {filename}."),
+                                });
+                            }
+                            Err(error) => {
+                                self.flash = Some(Flash {
+                                    kind: FlashKind::Error,
+                                    message: error,
+                                });
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -864,6 +937,13 @@ impl MathCraftApp {
                 .clicked()
             {
                 actions.push(Action::ExportNotebook);
+            }
+            if Button::new("Export PDF")
+                .variant(Variant::SECONDARY)
+                .show(ui)
+                .clicked()
+            {
+                actions.push(Action::ExportPdf);
             }
             if Button::new("Help")
                 .variant(Variant::SECONDARY)

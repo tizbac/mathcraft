@@ -393,9 +393,40 @@ pub fn delete_notebook_file(notebook: &Notebook) {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn download_notebook(notebook: &Notebook) -> Result<(), String> {
+pub fn download_bytes(filename: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
     use wasm_bindgen::JsCast;
 
+    let window = web_sys::window().ok_or_else(|| "browser window unavailable".to_string())?;
+    let document = window
+        .document()
+        .ok_or_else(|| "browser document unavailable".to_string())?;
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+    let options = web_sys::BlobPropertyBag::new();
+    options.set_type(mime);
+    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)
+        .map_err(|_| "could not create download file".to_string())?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob)
+        .map_err(|_| "could not create download URL".to_string())?;
+    let anchor = document
+        .create_element("a")
+        .map_err(|_| "could not create download link".to_string())?
+        .dyn_into::<web_sys::HtmlAnchorElement>()
+        .map_err(|_| "could not create download link".to_string())?;
+    anchor.set_href(&url);
+    anchor.set_download(filename);
+    let body = document
+        .body()
+        .ok_or_else(|| "browser page has no body".to_string())?;
+    body.append_child(&anchor)
+        .map_err(|_| "could not attach download link".to_string())?;
+    anchor.click();
+    anchor.remove();
+    let _ = web_sys::Url::revoke_object_url(&url);
+    Ok(())
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn download_notebook(notebook: &Notebook) -> Result<(), String> {
     let json = export_notebook_text(notebook)?;
     let title: String = notebook
         .title
@@ -409,33 +440,7 @@ pub fn download_notebook(notebook: &Notebook) -> Result<(), String> {
         })
         .collect();
     let filename = format!("{}.mthc", title.trim());
-    let window = web_sys::window().ok_or_else(|| "browser window unavailable".to_string())?;
-    let document = window
-        .document()
-        .ok_or_else(|| "browser document unavailable".to_string())?;
-    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(json.as_bytes()));
-    let options = web_sys::BlobPropertyBag::new();
-    options.set_type("application/json");
-    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)
-        .map_err(|_| "could not create notebook file".to_string())?;
-    let url = web_sys::Url::create_object_url_with_blob(&blob)
-        .map_err(|_| "could not create download URL".to_string())?;
-    let anchor = document
-        .create_element("a")
-        .map_err(|_| "could not create download link".to_string())?
-        .dyn_into::<web_sys::HtmlAnchorElement>()
-        .map_err(|_| "could not create download link".to_string())?;
-    anchor.set_href(&url);
-    anchor.set_download(&filename);
-    let body = document
-        .body()
-        .ok_or_else(|| "browser page has no body".to_string())?;
-    body.append_child(&anchor)
-        .map_err(|_| "could not attach download link".to_string())?;
-    anchor.click();
-    anchor.remove();
-    let _ = web_sys::Url::revoke_object_url(&url);
-    Ok(())
+    download_bytes(&filename, "application/json", json.as_bytes())
 }
 
 fn store_outputs(engine: &mut Engine, cell: &mut Cell) {

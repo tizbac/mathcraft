@@ -57,6 +57,7 @@ mkdir -p "$STAGE/usr/share/icons"
 cp -R "$ROOT/assets/app-icon/hicolor" "$STAGE/usr/share/icons/"
 mkdir -p "$STAGE/usr/share/doc/mathcraft"
 copy_docs "$STAGE/usr/share/doc/mathcraft"
+install -Dm644 "$ROOT/assets/fonts/DejaVu-LICENSE.txt" "$STAGE/usr/share/doc/mathcraft/DejaVu-LICENSE.txt"
 
 if command -v desktop-file-validate >/dev/null; then
   desktop-file-validate "$STAGE/usr/share/applications/$APP_ID.desktop"
