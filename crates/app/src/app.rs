@@ -114,6 +114,7 @@ enum Action {
     ImportNotebook,
     ExportNotebook,
     RestartKernel,
+    SaveHost,
 }
 
 pub struct MathCraftApp {
@@ -125,8 +126,16 @@ pub struct MathCraftApp {
     flash: Option<Flash>,
     confirm_delete: Option<String>,
     edited_this_pass: bool,
-    #[allow(dead_code)]
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     ctx: Context,
+    hosted: bool,
+    host_save_requested: bool,
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    hosted_name: String,
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    host_saved_json: String,
+    #[cfg(target_arch = "wasm32")]
+    web_bridge: Option<crate::web_bridge::WebBridge>,
 }
 
 impl MathCraftApp {
@@ -164,6 +173,22 @@ impl MathCraftApp {
                 message: format!("Settings are read-only: {reason}"),
             });
         }
+        #[cfg(target_arch = "wasm32")]
+        let web_bridge = crate::web_bridge::WebBridge::connect("mathcraft", "mathcraft_canvas", ctx.clone());
+        #[cfg(target_arch = "wasm32")]
+        let hosted = web_bridge.is_some();
+        #[cfg(not(target_arch = "wasm32"))]
+        let hosted = false;
+        let mut notebooks = notebooks;
+        if hosted {
+            let mut fresh = Notebook::new_empty("Untitled notebook");
+            fresh.ensure_ids();
+            notebooks = vec![fresh];
+        }
+        let host_saved_json = notebooks
+            .first()
+            .and_then(|nb| notebook::export_notebook_text(nb).ok())
+            .unwrap_or_default();
         MathCraftApp {
             engine: Engine::new(),
             host,
@@ -174,11 +199,125 @@ impl MathCraftApp {
             confirm_delete: None,
             edited_this_pass: false,
             ctx: ctx.clone(),
+            hosted,
+            host_save_requested: false,
+            hosted_name: "Notebook.mthc".to_string(),
+            host_saved_json,
+            #[cfg(target_arch = "wasm32")]
+            web_bridge,
         }
     }
 
     fn active_notebook(&self) -> Option<&Notebook> {
         self.notebooks.get(self.active)
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    fn open_host_notebook(&mut self, name: Option<&str>, bytes: &[u8]) {
+        match notebook::parse_host_notebook(name, bytes) {
+            Ok(notebook) => {
+                let json = notebook::export_notebook_text(&notebook).unwrap_or_default();
+                self.notebooks = vec![notebook];
+                self.active = 0;
+                self.engine.reset();
+                self.confirm_delete = None;
+                self.flash = None;
+                self.host_saved_json = json;
+                self.host_save_requested = false;
+                self.hosted_name = name
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| "Notebook.mthc".to_string());
+            }
+            Err(error) => {
+                self.flash = Some(Flash {
+                    kind: FlashKind::Error,
+                    message: error.clone(),
+                });
+                #[cfg(target_arch = "wasm32")]
+                if let Some(bridge) = &self.web_bridge {
+                    bridge.post_failed(&error);
+                }
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn process_host_events(&mut self) {
+        let events = match &self.web_bridge {
+            Some(bridge) => bridge.take_events(),
+            None => return,
+        };
+        for event in events {
+            match event {
+                crate::web_bridge::Event::Open { name, bytes } => {
+                    self.open_host_notebook(name.as_deref(), &bytes);
+                }
+            }
+        }
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    fn host_dirty(&self) -> bool {
+        if !self.hosted {
+            return false;
+        }
+        self.notebooks
+            .get(self.active)
+            .and_then(|nb| notebook::export_notebook_text(nb).ok())
+            .map(|json| json != self.host_saved_json)
+            .unwrap_or(false)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn flush_host(&mut self) {
+        if !self.hosted {
+            return;
+        }
+        let bridge_save = self
+            .web_bridge
+            .as_ref()
+            .map(|bridge| bridge.take_save_request())
+            .unwrap_or(false);
+        if self.host_save_requested || bridge_save {
+            self.host_save_requested = false;
+            if let Some(notebook) = self.notebooks.get(self.active) {
+                match notebook::export_notebook_text(notebook) {
+                    Ok(json) => {
+                        let name = if self.hosted_name.trim().is_empty() {
+                            "Notebook.mthc".to_string()
+                        } else {
+                            self.hosted_name.clone()
+                        };
+                        let mut save_error = None;
+                        if let Some(bridge) = &self.web_bridge {
+                            if let Err(error) = bridge.post_save(&name, json.as_bytes(), false) {
+                                save_error = Some(error);
+                            }
+                        }
+                        if let Some(error) = save_error {
+                            self.flash = Some(Flash {
+                                kind: FlashKind::Error,
+                                message: format!("Save failed: {error}"),
+                            });
+                        } else {
+                            self.host_saved_json = json;
+                        }
+                    }
+                    Err(error) => {
+                        self.flash = Some(Flash {
+                            kind: FlashKind::Error,
+                            message: error,
+                        });
+                    }
+                }
+            }
+        }
+        let dirty = self.host_dirty();
+        if let Some(bridge) = &mut self.web_bridge {
+            bridge.post_dirty(dirty);
+        }
     }
 
     fn accept_imported_notebook(&mut self, result: Result<Notebook, String>) {
@@ -423,6 +562,9 @@ impl MathCraftApp {
                         message: "Kernel restarted — variable bindings are cleared.".to_string(),
                     });
                 }
+                Action::SaveHost => {
+                    self.host_save_requested = true;
+                }
             }
         }
     }
@@ -460,77 +602,88 @@ impl MathCraftApp {
                     );
                 });
                 ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    if Button::new("New notebook")
-                        .variant(Variant::PRIMARY)
-                        .show(ui)
-                        .clicked()
-                    {
-                        actions.push(Action::NewNotebook);
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    if Button::new("Import")
-                        .variant(Variant::SECONDARY)
-                        .show(ui)
-                        .clicked()
-                    {
-                        actions.push(Action::ImportNotebook);
-                    }
-                });
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(14.0);
-                    ui.label(
-                        RichText::new("NOTEBOOKS")
-                            .size(10.0)
-                            .strong()
-                            .color(palette.faint),
-                    );
-                });
-                ui.add_space(4.0);
-
-                let entries: Vec<(usize, String, bool)> = self
-                    .notebooks
-                    .iter()
-                    .enumerate()
-                    .map(|(i, nb)| (i, nb.title.clone(), i == self.active))
-                    .collect();
-                let list_height = (ui.available_height() - 8.0).max(60.0);
-                egui::ScrollArea::vertical()
-                    .id_salt("sidebar-notebooks")
-                    .auto_shrink([false, false])
-                    .max_height(list_height)
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        for (index, title, active) in entries {
-                            ui.horizontal(|ui| {
-                                ui.add_space(8.0);
-                                let variant = if active {
-                                    Variant::look(Emphasis::Soft, Tone::Accent)
-                                } else {
-                                    Variant::GHOST
-                                };
-                                let label = if title.trim().is_empty() {
-                                    "Untitled notebook".to_string()
-                                } else {
-                                    title
-                                };
-                                if Button::new(label)
-                                    .variant(variant)
-                                    .align(HAlign::Start)
-                                    .sizing(Sizing::FillWidth)
-                                    .show(ui)
-                                    .clicked()
-                                {
-                                    actions.push(Action::SelectNotebook(index));
-                                }
-                            });
-                            ui.add_space(2.0);
+                if self.hosted {
+                    ui.horizontal(|ui| {
+                        ui.add_space(14.0);
+                        ui.label(
+                            RichText::new("Editing a file from Files")
+                                .size(11.0)
+                                .color(palette.muted),
+                        );
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.add_space(12.0);
+                        if Button::new("New notebook")
+                            .variant(Variant::PRIMARY)
+                            .show(ui)
+                            .clicked()
+                        {
+                            actions.push(Action::NewNotebook);
                         }
                     });
+                    ui.horizontal(|ui| {
+                        ui.add_space(12.0);
+                        if Button::new("Import")
+                            .variant(Variant::SECONDARY)
+                            .show(ui)
+                            .clicked()
+                        {
+                            actions.push(Action::ImportNotebook);
+                        }
+                    });
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(14.0);
+                        ui.label(
+                            RichText::new("NOTEBOOKS")
+                                .size(10.0)
+                                .strong()
+                                .color(palette.faint),
+                        );
+                    });
+                    ui.add_space(4.0);
+
+                    let entries: Vec<(usize, String, bool)> = self
+                        .notebooks
+                        .iter()
+                        .enumerate()
+                        .map(|(i, nb)| (i, nb.title.clone(), i == self.active))
+                        .collect();
+                    let list_height = (ui.available_height() - 8.0).max(60.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("sidebar-notebooks")
+                        .auto_shrink([false, false])
+                        .max_height(list_height)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            for (index, title, active) in entries {
+                                ui.horizontal(|ui| {
+                                    ui.add_space(8.0);
+                                    let variant = if active {
+                                        Variant::look(Emphasis::Soft, Tone::Accent)
+                                    } else {
+                                        Variant::GHOST
+                                    };
+                                    let label = if title.trim().is_empty() {
+                                        "Untitled notebook".to_string()
+                                    } else {
+                                        title
+                                    };
+                                    if Button::new(label)
+                                        .variant(variant)
+                                        .align(HAlign::Start)
+                                        .sizing(Sizing::FillWidth)
+                                        .show(ui)
+                                        .clicked()
+                                    {
+                                        actions.push(Action::SelectNotebook(index));
+                                    }
+                                });
+                                ui.add_space(2.0);
+                            }
+                        });
+                }
             },
         );
 
@@ -628,6 +781,14 @@ impl MathCraftApp {
         ui.add_space(6.0);
 
         ui.horizontal_wrapped(|ui| {
+            if self.hosted
+                && Button::new("Save")
+                    .variant(Variant::PRIMARY)
+                    .show(ui)
+                    .clicked()
+            {
+                actions.push(Action::SaveHost);
+            }
             if Button::new("Run all")
                 .variant(Variant::PRIMARY)
                 .show(ui)
@@ -669,10 +830,11 @@ impl MathCraftApp {
             {
                 actions.push(Action::ExportNotebook);
             }
-            if Button::new("Delete")
-                .variant(Variant::DANGER)
-                .show(ui)
-                .clicked()
+            if !self.hosted
+                && Button::new("Delete")
+                    .variant(Variant::DANGER)
+                    .show(ui)
+                    .clicked()
             {
                 actions.push(Action::RequestDeleteNotebook);
             }
@@ -974,6 +1136,8 @@ impl ShellApp for MathCraftApp {
             })
             .show(ui, self);
         let _ = app;
+        #[cfg(target_arch = "wasm32")]
+        self.flush_host();
     }
 
     fn tick(&mut self, now: Instant) -> Option<Instant> {
@@ -986,6 +1150,11 @@ impl ShellApp for MathCraftApp {
 
     fn logic(&mut self, _ctx: &Context) {
         self.drain_wasm_imports();
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.process_host_events();
+            self.flush_host();
+        }
     }
 
     fn output(&mut self, _output: FrameOutput) {}
@@ -998,6 +1167,11 @@ impl ShellApp for MathCraftApp {
 
 impl MathCraftApp {
     fn body(&mut self, ui: &mut Ui) {
+        if self.hosted
+            && ui.input_mut(|i| i.consume_key(craft::egui::Modifiers::COMMAND, craft::egui::Key::S))
+        {
+            self.host_save_requested = true;
+        }
         let tokens = Env::of(ui).tokens.clone();
         let palette = Palette::from_tokens(&tokens);
         let full = ui.max_rect();

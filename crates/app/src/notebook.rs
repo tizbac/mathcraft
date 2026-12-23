@@ -155,6 +155,32 @@ pub fn export_notebook_text(notebook: &Notebook) -> Result<String, String> {
     serde_json::to_string_pretty(&copy).map_err(|e| format!("could not encode notebook: {e}"))
 }
 
+/// Parse a notebook document supplied by the Files host. Unlike an import,
+/// the stored ids are preserved so saving it back does not churn identifiers.
+pub fn parse_host_notebook(name: Option<&str>, bytes: &[u8]) -> Result<Notebook, String> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| "the notebook file is not valid UTF-8".to_string())?;
+    let mut notebook: Notebook = serde_json::from_str(text)
+        .map_err(|e| format!("not a MathCraft notebook: {e}"))?;
+    if notebook.title.trim().is_empty() {
+        let stem = name
+            .unwrap_or("Notebook.mthc")
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("Notebook.mthc")
+            .trim_end_matches(".json")
+            .trim_end_matches(".mthc");
+        notebook.title = if stem.trim().is_empty() {
+            "Untitled notebook".to_string()
+        } else {
+            stem.to_string()
+        };
+    }
+    notebook.path = None;
+    notebook.ensure_ids();
+    Ok(notebook)
+}
+
 pub fn parse_imported_notebook(name: &str, text: &str) -> Result<Notebook, String> {
     let mut notebook: Notebook = serde_json::from_str(text)
         .map_err(|e| format!("{name} is not a MathCraft notebook: {e}"))?;

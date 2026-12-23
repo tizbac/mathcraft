@@ -907,6 +907,7 @@ dependencies = [
  "craft-timeline",
  "craft-ui",
  "craft-update",
+ "craft-web-host",
  "craft-window",
  "egui",
  "toml",
@@ -1956,6 +1957,18 @@ dependencies = [
  "winreg",
  "winsafe",
  "zip",
+]
+
+[[package]]
+name = "craft-web-host"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=4be7bed28a06e3b2725c44e2ba59058a7bb6044c#4be7bed28a06e3b2725c44e2ba59058a7bb6044c"
+dependencies = [
+ "craft-host",
+ "craft-platform",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

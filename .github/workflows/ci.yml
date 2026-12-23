@@ -59,7 +59,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: mathcraft-web
-          path: dist/release/mathcraft-web-*.zip
+          path: |
+            dist/release/mathcraft-web-*.zip
+            dist/release/SHA256SUMS.txt
           if-no-files-found: error
 
   linux:

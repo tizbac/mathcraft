@@ -27,5 +27,6 @@ cp "$HERE/README.md" "$WORK/$NAME/HOSTING.md"
 copy_docs "$WORK/$NAME"
 rm -f "$DIST/$NAME.zip"
 (cd "$WORK" && zip -qr9 "$DIST/$NAME.zip" "$NAME")
+(cd "$DIST" && sha256sum "$NAME.zip" > SHA256SUMS.txt)
 echo "wrote $DIST/$NAME.zip"
 ls -lh "$DIST/$NAME.zip"

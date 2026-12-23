@@ -6,3 +6,5 @@ pub mod app;
 pub mod math_render;
 pub mod notebook;
 pub mod prefs;
+#[cfg(target_arch = "wasm32")]
+pub mod web_bridge;
