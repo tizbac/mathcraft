@@ -5,6 +5,7 @@
 pub mod app;
 pub mod help;
 pub mod pdf_export;
+pub mod markdown_export;
 pub mod math_render;
 pub mod notebook;
 pub mod plot;

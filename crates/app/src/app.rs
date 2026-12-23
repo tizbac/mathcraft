@@ -119,6 +119,7 @@ enum Action {
     SaveHost,
     SetHelp(bool),
     ExportPdf,
+    ExportMarkdown,
 }
 
 pub struct MathCraftApp {
@@ -652,6 +653,69 @@ impl MathCraftApp {
                         }
                     }
                 }
+                Action::ExportMarkdown => {
+                    let Some(notebook) = self.active_notebook().cloned() else {
+                        continue;
+                    };
+                    let markdown = crate::markdown_export::notebook_to_markdown(&notebook);
+                    let safe_title: String = notebook
+                        .title
+                        .chars()
+                        .map(|c| {
+                            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ' ' {
+                                c
+                            } else {
+                                '_'
+                            }
+                        })
+                        .collect();
+                    let title = safe_title.trim();
+                    let filename = format!(
+                        "{}.md",
+                        if title.is_empty() { "MathCraft notebook" } else { title }
+                    );
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        let picked = rfd::FileDialog::new()
+                            .add_filter("Markdown document", &["md", "markdown"])
+                            .set_title("Export notebook as Markdown")
+                            .set_file_name(&filename)
+                            .save_file();
+                        if let Some(path) = picked {
+                            match std::fs::write(&path, markdown) {
+                                Ok(()) => {
+                                    self.flash = Some(Flash {
+                                        kind: FlashKind::Success,
+                                        message: format!("Exported Markdown to {}.", path.display()),
+                                    });
+                                }
+                                Err(error) => {
+                                    self.flash = Some(Flash {
+                                        kind: FlashKind::Error,
+                                        message: format!("could not write {}: {error}", path.display()),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        match notebook::download_bytes(&filename, "text/markdown", markdown.as_bytes()) {
+                            Ok(()) => {
+                                self.flash = Some(Flash {
+                                    kind: FlashKind::Success,
+                                    message: format!("Downloaded {filename}."),
+                                });
+                            }
+                            Err(error) => {
+                                self.flash = Some(Flash {
+                                    kind: FlashKind::Error,
+                                    message: error,
+                                });
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -944,6 +1008,13 @@ impl MathCraftApp {
                 .clicked()
             {
                 actions.push(Action::ExportPdf);
+            }
+            if Button::new("Export Markdown")
+                .variant(Variant::SECONDARY)
+                .show(ui)
+                .clicked()
+            {
+                actions.push(Action::ExportMarkdown);
             }
             if Button::new("Help")
                 .variant(Variant::SECONDARY)
