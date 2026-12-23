@@ -1,3 +1,6 @@
+use mathcraft_cas::calculus::differentiate;
+use mathcraft_cas::parser::parse_expr;
+use mathcraft_cas::simplify::numeric_eval_with;
 use mathcraft_cas::Engine;
 
 fn eval(engine: &mut Engine, input: &str) -> String {
@@ -48,6 +51,31 @@ fn calculus() {
     assert_eq!(eval(&mut e, "integrate(sin(2*x), x);"), "-cos(2*x)/2");
     assert_eq!(eval(&mut e, "integrate(1/x, x);"), "log(x)");
     assert_eq!(eval(&mut e, "integrate(sin(x), x, 0, %pi);"), "2");
+    let integral = eval(&mut e, "integrate(1/((7+cosh(x))^(1/4)), x);");
+    assert!(integral.contains("appell_f1"), "{integral}");
+    let integral_expr = parse_expr(&integral).expect("parse antiderivative");
+    let derivative = differentiate(&integral_expr, "x").expect("differentiate antiderivative");
+    for x in [-1.7, 0.3, 2.4] {
+        let got = numeric_eval_with(&derivative, &[("x", x)]).expect("numeric derivative");
+        let expected = 1.0 / (7.0 + f64::cosh(x)).powf(0.25);
+        assert!(
+            (got - expected).abs() < 1e-6,
+            "x={x}: derivative={got}, expected={expected}"
+        );
+    }
+    assert_eq!(eval(&mut e, "integrate(cos(e^x), x);"), "Ci(e^x)");
+    assert_eq!(eval(&mut e, "integrate(sin(e^x), x);"), "Si(e^x)");
+    let expected_fns: [(&str, fn(f64) -> f64); 2] =
+        [("cos(e^x)", f64::cos), ("sin(e^x)", f64::sin)];
+    for (input, expected) in expected_fns {
+        let integral = eval(&mut e, &format!("integrate({input}, x);"));
+        let expr = parse_expr(&integral).expect("parse special integral");
+        let derivative = differentiate(&expr, "x").expect("differentiate special integral");
+        let x = 0.7;
+        let got = numeric_eval_with(&derivative, &[("x", x)]).expect("numeric derivative");
+        let wanted = expected(x.exp());
+        assert!((got - wanted).abs() < 1e-6, "{input}: {got} vs {wanted}");
+    }
     assert_eq!(eval(&mut e, "cos(%pi);"), "-1");
     assert_eq!(eval(&mut e, "sin(%pi/2);"), "1");
 }

@@ -1,6 +1,6 @@
 //! Differentiation, integration, equation solving and simple polynomial factoring.
 
-use crate::ast::{Expr, call, eq, num, rat, sym};
+use crate::ast::{Expr, call, eq, norm_rat, num, rat, sym};
 use crate::simplify::{
     expand, make_div, make_neg, make_pow, make_sub, simplify, simplify_add, simplify_mul,
     simplify_pow,
@@ -88,6 +88,57 @@ fn diff(e: &Expr, var: &str) -> Result<Expr, String> {
             }
         }
         Expr::Call(name, args) => {
+            if (name.eq_ignore_ascii_case("ci") || name.eq_ignore_ascii_case("si"))
+                && args.len() == 1
+            {
+                let u = &args[0];
+                let du = diff(u, var)?;
+                let trig = if name.eq_ignore_ascii_case("ci") { "cos" } else { "sin" };
+                return Ok(simplify_mul(vec![
+                    call(trig, vec![u.clone()]),
+                    make_div(du, u.clone()),
+                ]));
+            }
+            if name.eq_ignore_ascii_case("appell_f1") && args.len() == 6 {
+                let (a, b1, b2, c, x, y) = (
+                    &args[0], &args[1], &args[2], &args[3], &args[4], &args[5],
+                );
+                if a.contains_var(var)
+                    || b1.contains_var(var)
+                    || b2.contains_var(var)
+                    || c.contains_var(var)
+                {
+                    return Err(
+                        "diff: cannot differentiate appell_f1 with variable parameters".to_string(),
+                    );
+                }
+                let dx = diff(x, var)?;
+                let dy = diff(y, var)?;
+                let one = num(1);
+                let factor = |beta: &Expr, beta_index: usize| -> Expr {
+                    let f1 = call(
+                        "appell_f1",
+                        vec![
+                            simplify_add(vec![a.clone(), one.clone()]),
+                            simplify_add(vec![
+                                b1.clone(),
+                                if beta_index == 0 { one.clone() } else { num(0) },
+                            ]),
+                            simplify_add(vec![
+                                b2.clone(),
+                                if beta_index == 1 { one.clone() } else { num(0) },
+                            ]),
+                            simplify_add(vec![c.clone(), one.clone()]),
+                            x.clone(),
+                            y.clone(),
+                        ],
+                    );
+                    simplify_mul(vec![a.clone(), beta.clone(), make_div(f1, c.clone())])
+                };
+                let term_x = simplify_mul(vec![factor(b1, 0), dx]);
+                let term_y = simplify_mul(vec![factor(b2, 1), dy]);
+                return Ok(simplify_add(vec![term_x, term_y]));
+            }
             if args.len() != 1 {
                 return Err(format!(
                     "diff: cannot differentiate {} with {} arguments",
@@ -212,6 +263,156 @@ pub fn linear_in(e: &Expr, var: &str) -> Option<(Expr, Expr)> {
     }
 }
 
+type Rat = (i128, i128);
+
+fn as_rat_expr(e: &Expr) -> Option<Rat> {
+    match e {
+        Expr::Num(n, d) if *d != 0 => Some(norm_rat(*n, *d)),
+        _ => None,
+    }
+}
+
+fn rat_add(a: Rat, b: Rat) -> Option<Rat> {
+    Some(norm_rat(
+        a.0.checked_mul(b.1)?.checked_add(b.0.checked_mul(a.1)?)?,
+        a.1.checked_mul(b.1)?,
+    ))
+}
+
+fn rat_sub(a: Rat, b: Rat) -> Option<Rat> {
+    rat_add(a, (-b.0, b.1))
+}
+
+fn rat_mul(a: Rat, b: Rat) -> Option<Rat> {
+    Some(norm_rat(a.0.checked_mul(b.0)?, a.1.checked_mul(b.1)?))
+}
+
+fn rat_div(a: Rat, b: Rat) -> Option<Rat> {
+    if b.0 == 0 {
+        return None;
+    }
+    Some(norm_rat(a.0.checked_mul(b.1)?, a.1.checked_mul(b.0)?))
+}
+
+fn is_cosh_var(e: &Expr, var: &str) -> bool {
+    matches!(
+        e,
+        Expr::Call(name, args)
+            if name.eq_ignore_ascii_case("cosh")
+                && args.len() == 1
+                && matches!(&args[0], Expr::Sym(s) if s == var)
+    )
+}
+
+fn cosh_term_coeff(term: &Expr, var: &str) -> Option<Rat> {
+    if is_cosh_var(term, var) {
+        return Some((1, 1));
+    }
+    let Expr::Mul(items) = term else {
+        return None;
+    };
+    let mut coeff = (1, 1);
+    let mut found = false;
+    for item in items {
+        if item.contains_var(var) {
+            if found || !is_cosh_var(item, var) {
+                return None;
+            }
+            found = true;
+        } else {
+            coeff = rat_mul(coeff, as_rat_expr(item)?)?;
+        }
+    }
+    found.then_some(coeff)
+}
+
+/// `a + b*cosh(var)` with exact rational `a`, `b`.
+fn cosh_linear(e: &Expr, var: &str) -> Option<(Rat, Rat)> {
+    let mut a = (0, 1);
+    let mut b = (0, 1);
+    match e {
+        Expr::Add(items) => {
+            for item in items {
+                if item.contains_var(var) {
+                    b = rat_add(b, cosh_term_coeff(item, var)?)?;
+                } else {
+                    a = rat_add(a, as_rat_expr(item)?)?;
+                }
+            }
+        }
+        _ if e.contains_var(var) => b = cosh_term_coeff(e, var)?,
+        _ => a = as_rat_expr(e)?,
+    }
+    Some((a, b))
+}
+
+/// Antiderivative of (a + b*cosh(x))^(-p) for positive rational a > |b| and p.
+/// It uses u = tanh(x/2), which turns the integral into an Appell F1 derivative.
+fn integrate_cosh_power(
+    a: Rat,
+    b: Rat,
+    p: Rat,
+    var: &str,
+) -> Option<Expr> {
+    if a.0 <= 0 || p.0 <= 0 || p.1 <= 0 {
+        return None;
+    }
+    if a.0.checked_mul(b.1)? <= a.1.checked_mul(b.0.abs())? {
+        return None;
+    }
+    if b.0 <= 0 {
+        return None;
+    }
+    let sum = rat_add(a, b)?;
+    let q = rat_div(rat_sub(a, b)?, sum)?;
+    let one = (1, 1);
+    let beta1 = rat_sub(one, p)?;
+    let beta2 = p;
+    let u = call("tanh", vec![make_div(sym(var), num(2))]);
+    let u2 = simplify_pow(u.clone(), num(2));
+    let q_expr = rat(q.0, q.1);
+    let v = simplify_mul(vec![q_expr, u2.clone()]);
+    let f1 = call(
+        "appell_f1",
+        vec![
+            rat(1, 2),
+            rat(beta1.0, beta1.1),
+            rat(beta2.0, beta2.1),
+            rat(3, 2),
+            u2,
+            v,
+        ],
+    );
+    let scale = simplify_mul(vec![
+        num(2),
+        simplify_pow(rat(sum.0, sum.1), rat(-p.0, p.1)),
+    ]);
+    Some(simplify_mul(vec![scale, u, f1]))
+}
+
+fn is_e_constant(e: &Expr) -> bool {
+    matches!(e, Expr::Sym(s) if s == "e" || s == "%e")
+}
+
+/// The argument of `exp(arg)` or `e^arg` when `arg` is linear in `var`,
+/// returning the exponential expression and the linear coefficient.
+fn exp_linear_arg(e: &Expr, var: &str) -> Option<(Expr, Expr)> {
+    let exponent = match e {
+        Expr::Call(name, args)
+            if name.eq_ignore_ascii_case("exp") && args.len() == 1 =>
+        {
+            &args[0]
+        }
+        Expr::Pow(base, exponent) if is_e_constant(base) => exponent,
+        _ => return None,
+    };
+    let (a, _b) = linear_in(exponent, var)?;
+    if a.is_zero() {
+        return None;
+    }
+    Some((e.clone(), a))
+}
+
 pub fn integrate(e: &Expr, var: &str) -> Result<Expr, String> {
     if !e.contains_var(var) {
         return Ok(simplify_mul(vec![e.clone(), sym(var)]));
@@ -313,6 +514,18 @@ fn integrate_raw(e: &Expr, var: &str) -> Result<Expr, String> {
                     return Ok(make_div(power, next_exp));
                 }
             }
+            if let Some((en, ed)) = exp.as_rational() {
+                if en < 0 {
+                    if let Some((a, b)) = cosh_linear(base, var) {
+                        let p = norm_rat(-en, ed);
+                        if let Some(result) =
+                            integrate_cosh_power(a, b, p, var)
+                        {
+                            return Ok(result);
+                        }
+                    }
+                }
+            }
             Err(format!(
                 "integrate: cannot integrate {} with respect to {}",
                 crate::format::plain(e),
@@ -321,6 +534,13 @@ fn integrate_raw(e: &Expr, var: &str) -> Result<Expr, String> {
         }
         Expr::Call(name, args) if args.len() == 1 => {
             let u = &args[0];
+            let lname = name.to_ascii_lowercase();
+            if lname == "sin" || lname == "cos" {
+                if let Some((_, coefficient)) = exp_linear_arg(u, var) {
+                    let special = if lname == "cos" { "Ci" } else { "Si" };
+                    return Ok(make_div(call(special, vec![u.clone()]), coefficient));
+                }
+            }
             let (a, _b) = match linear_in(u, var) {
                 Some(pair) if !pair.0.is_zero() => pair,
                 _ => {

@@ -4,7 +4,8 @@ A standalone, local-first symbolic notebook written in Rust. It combines:
 
 - **`crates/cas`** — a dependency-free Rust computer-algebra engine. It parses Maxima-style
   syntax and supports exact rational arithmetic, symbolic simplification, expansion, factoring,
-  differentiation, integration (including polynomial integration by parts), finite limits and
+  differentiation, integration (including polynomial integration by parts, Appell F1 forms
+  for powers of `a + b*cosh(x)`, and `Ci`/`Si` for `cos(e^x)`/`sin(e^x)`), finite limits and
   Taylor polynomials, solving single equations and systems (including nonlinear two-variable
   systems via resultants), numeric root finding (`nsolve`, `find_root`), first-order
   linear/separable ODEs and second-order constant-coefficient ODEs (`ode2`), matrices

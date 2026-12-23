@@ -96,6 +96,199 @@ fn int_expr((n, d): (i128, i128)) -> Expr {
     Expr::Num(n, d)
 }
 
+fn appell_f1_float(a: f64, b1: f64, b2: f64, c: f64, x: f64, y: f64) -> Option<f64> {
+    if !a.is_finite()
+        || !b1.is_finite()
+        || !b2.is_finite()
+        || !c.is_finite()
+        || !x.is_finite()
+        || !y.is_finite()
+    {
+        return None;
+    }
+    if (a - 0.5).abs() < 1e-12 && (c - 1.5).abs() < 1e-12 {
+        if x >= 1.0 || y >= 1.0 {
+            return None;
+        }
+        // Euler integral after t = s^2: F1(1/2; b1, b2; 3/2; x, y)
+        // = integral_0^1 (1 - x*s^2)^(-b1) (1 - y*s^2)^(-b2) ds.
+        let f = |s: f64| -> f64 {
+            let u = 1.0 - x * s * s;
+            let v = 1.0 - y * s * s;
+            if u <= 0.0 || v <= 0.0 {
+                return f64::NAN;
+            }
+            u.powf(-b1) * v.powf(-b2)
+        };
+        let value = adaptive_simpson(&f, 0.0, 1.0, 1e-11, 18);
+        return value.is_finite().then_some(value);
+    }
+    if x.abs() >= 0.95 || y.abs() >= 0.95 {
+        return None;
+    }
+    let mut total = 0.0f64;
+    let mut term_m = 1.0f64;
+    for m in 0..200 {
+        let mut term_n = term_m;
+        let mut inner = 0.0f64;
+        for n in 0..200 {
+            inner += term_n;
+            if term_n.abs() <= 1e-15 * inner.abs().max(1e-300) {
+                break;
+            }
+            let nf = n as f64;
+            term_n *= (a + m as f64 + nf) * (b2 + nf)
+                / ((c + m as f64 + nf) * (nf + 1.0))
+                * y;
+        }
+        total += inner;
+        if term_m.abs() <= 1e-15 * total.abs().max(1e-300) {
+            break;
+        }
+        let mf = m as f64;
+        term_m *= (a + mf) * (b1 + mf) / ((c + mf) * (mf + 1.0)) * x;
+    }
+    total.is_finite().then_some(total)
+}
+
+fn adaptive_simpson<F: Fn(f64) -> f64>(
+    f: &F,
+    a: f64,
+    b: f64,
+    eps: f64,
+    depth: u32,
+) -> f64 {
+    let m = (a + b) * 0.5;
+    let (fa, fm, fb) = (f(a), f(m), f(b));
+    if !fa.is_finite() || !fm.is_finite() || !fb.is_finite() {
+        return f64::NAN;
+    }
+    let whole = (b - a) / 6.0 * (fa + 4.0 * fm + fb);
+    fn refine<F: Fn(f64) -> f64>(
+        f: &F,
+        a: f64,
+        b: f64,
+        fa: f64,
+        fm: f64,
+        fb: f64,
+        whole: f64,
+        eps: f64,
+        depth: u32,
+    ) -> f64 {
+        let m = (a + b) * 0.5;
+        let lm = (a + m) * 0.5;
+        let rm = (m + b) * 0.5;
+        let (flm, frm) = (f(lm), f(rm));
+        if !flm.is_finite() || !frm.is_finite() {
+            return f64::NAN;
+        }
+        let left = (m - a) / 6.0 * (fa + 4.0 * flm + fm);
+        let right = (b - m) / 6.0 * (fm + 4.0 * frm + fb);
+        let delta = left + right - whole;
+        if depth == 0 || delta.abs() <= 15.0 * eps {
+            return left + right + delta / 15.0;
+        }
+        refine(f, a, m, fa, flm, fm, left, eps * 0.5, depth - 1)
+            + refine(f, m, b, fm, frm, fb, right, eps * 0.5, depth - 1)
+    }
+    refine(f, a, b, fa, fm, fb, whole, eps, depth)
+}
+
+fn cosine_integral(x: f64) -> Option<f64> {
+    if !x.is_finite() || x <= 0.0 {
+        return None;
+    }
+    let value = if x <= 20.0 {
+        let mut sum = 0.0;
+        let mut term = -x * x / 4.0;
+        for k in 1..=100 {
+            sum += term;
+            if term.abs() <= 1e-16 * sum.abs().max(1.0) {
+                break;
+            }
+            let kf = k as f64;
+            term *= -x * x * kf / ((kf + 1.0) * (2.0 * kf + 2.0) * (2.0 * kf + 1.0));
+        }
+        0.5772156649015329 + x.ln() + sum
+    } else {
+        let mut s1 = 0.0;
+        let mut term = 1.0 / x;
+        let mut previous = f64::INFINITY;
+        let mut k = 0i32;
+        while term.abs() < previous {
+            s1 += term;
+            previous = term.abs();
+            let kf = k as f64;
+            term *= -(2.0 * kf + 1.0) * (2.0 * kf + 2.0) / (x * x);
+            k += 1;
+        }
+        let mut s2 = 0.0;
+        let mut term = 1.0 / (x * x);
+        let mut previous = f64::INFINITY;
+        let mut k = 0i32;
+        while term.abs() < previous {
+            s2 += term;
+            previous = term.abs();
+            let kf = k as f64;
+            term *= -(2.0 * kf + 2.0) * (2.0 * kf + 3.0) / (x * x);
+            k += 1;
+        }
+        x.sin() * s1 - x.cos() * s2
+    };
+    value.is_finite().then_some(value)
+}
+
+fn sine_integral(x: f64) -> Option<f64> {
+    if !x.is_finite() {
+        return None;
+    }
+    if x < 0.0 {
+        return sine_integral(-x).map(|v| -v);
+    }
+    if x == 0.0 {
+        return Some(0.0);
+    }
+    let value = if x <= 20.0 {
+        let mut sum = x;
+        let mut term = x;
+        for k in 0..=150 {
+            let kf = k as f64;
+            term *= -x * x * (2.0 * kf + 1.0)
+                / ((2.0 * kf + 3.0) * (2.0 * kf + 3.0) * (2.0 * kf + 2.0));
+            sum += term;
+            if term.abs() <= 1e-16 * sum.abs().max(1.0) {
+                break;
+            }
+        }
+        sum
+    } else {
+        let mut s1 = 0.0;
+        let mut term = 1.0 / x;
+        let mut previous = f64::INFINITY;
+        let mut k = 0i32;
+        while term.abs() < previous {
+            s1 += term;
+            previous = term.abs();
+            let kf = k as f64;
+            term *= -(2.0 * kf + 1.0) * (2.0 * kf + 2.0) / (x * x);
+            k += 1;
+        }
+        let mut s2 = 0.0;
+        let mut term = 1.0 / (x * x);
+        let mut previous = f64::INFINITY;
+        let mut k = 0i32;
+        while term.abs() < previous {
+            s2 += term;
+            previous = term.abs();
+            let kf = k as f64;
+            term *= -(2.0 * kf + 2.0) * (2.0 * kf + 3.0) / (x * x);
+            k += 1;
+        }
+        std::f64::consts::FRAC_PI_2 - x.cos() * s1 - x.sin() * s2
+    };
+    value.is_finite().then_some(value)
+}
+
 fn into_float_env(e: &Expr, vars: &[(&str, f64)]) -> Option<f64> {
     match e {
         Expr::Num(n, d) => {
@@ -137,6 +330,25 @@ fn into_float_env(e: &Expr, vars: &[(&str, f64)]) -> Option<f64> {
             if v.is_nan() { None } else { Some(v) }
         }
         Expr::Call(name, args) => {
+            if (name.eq_ignore_ascii_case("ci") || name.eq_ignore_ascii_case("si"))
+                && args.len() == 1
+            {
+                let x = into_float_env(&args[0], vars)?;
+                return if name.eq_ignore_ascii_case("ci") {
+                    cosine_integral(x)
+                } else {
+                    sine_integral(x)
+                };
+            }
+            if name.eq_ignore_ascii_case("appell_f1") && args.len() == 6 {
+                let a = into_float_env(&args[0], vars)?;
+                let b1 = into_float_env(&args[1], vars)?;
+                let b2 = into_float_env(&args[2], vars)?;
+                let c = into_float_env(&args[3], vars)?;
+                let x = into_float_env(&args[4], vars)?;
+                let y = into_float_env(&args[5], vars)?;
+                return appell_f1_float(a, b1, b2, c, x, y);
+            }
             if args.len() != 1 {
                 return None;
             }

@@ -200,8 +200,18 @@ pub const SECTIONS: &[HelpSection] = &[
             ),
             entry!(
                 "integrate(expr, var)   /   integrate(expr, var, a, b)",
-                "Indefinite antiderivative or definite integral from `a` to `b`.",
-                "integrate(x^2, x); integrate(sin(x), x, 0, %pi);"
+                "Indefinite antiderivative or definite integral from `a` to `b`. Powers of `a + b*cosh(x)` use the Appell F1 function `appell_f1(a, b1, b2, c, x, y)` when no elementary form exists.",
+                "integrate(x^2, x); integrate(sin(x), x, 0, %pi); integrate(1/((7+cosh(x))^(1/4)), x);"
+            ),
+            entry!(
+                "appell_f1(a, b1, b2, c, x, y)",
+                "Appell hypergeometric function of two variables `F1`; also supports numerical evaluation and differentiation.",
+                "appell_f1(1/2, 3/4, 1/4, 3/2, 1/4, 3/16);"
+            ),
+            entry!(
+                "Ci(x)   /   Si(x)",
+                "Cosine and sine integrals. `integrate(cos(e^x), x)` returns `Ci(e^x)` and `integrate(sin(e^x), x)` returns `Si(e^x)`.",
+                "integrate(cos(e^x), x); integrate(sin(e^x), x);"
             ),
             entry!(
                 "limit(expr, var, point)",
@@ -592,7 +602,7 @@ mod tests {
             "ceil(", "round(", "ode2(", "dsolve(", "odesolve(", "solve([",
             "nsolve(", "find_root(", "trace(", "rank(", "charpoly(",
             "eigenvalues(", "eigvals(", "laplace(", "ilaplace(", "ident(",
-            "identity(",
+            "identity(", "appell_f1(", "Ci(", "Si(",
         ] {
             assert!(all.contains(needle), "help is missing {needle}");
         }

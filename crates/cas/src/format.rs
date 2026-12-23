@@ -178,6 +178,11 @@ fn format_plain(e: &Expr, prec: u8) -> String {
             } else {
                 format_plain(&pos, 3)
             };
+            let exp_str = if exp.as_rational().is_some_and(|(_, d)| d != 1) {
+                format!("({})", exp_str)
+            } else {
+                exp_str
+            };
             let base_str = match &**base {
                 Expr::Add(_) | Expr::Mul(_) | Expr::Pow(_, _) => format!("({})", plain(base)),
                 _ => plain(base),
@@ -560,6 +565,17 @@ fn latex_call(name: &str, args: &[Expr]) -> String {
             format!("\\left\\lceil {}\\right\\rceil", latex_expr(&args[0]))
         }
         "max" | "min" => format!("\\{}\\left({}\\right)", lname, arg_list(", ")),
+        "appell_f1" if args.len() == 6 => {
+            format!(
+                "F_{{1}}\\left({}; {}, {}; {}; {}, {}\\right)",
+                latex_expr(&args[0]),
+                latex_expr(&args[1]),
+                latex_expr(&args[2]),
+                latex_expr(&args[3]),
+                latex_expr(&args[4]),
+                latex_expr(&args[5])
+            )
+        }
         _ => format!(
             "\\operatorname{{{}}}\\left({}\\right)",
             escape_tex(name),
