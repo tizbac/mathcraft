@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use craft::egui::text::{LayoutJob, TextFormat};
 use craft::egui::{
-    Color32, FontFamily, FontId, Galley, Painter, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2,
+    Color32, FontFamily, FontId, Galley, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2,
+    vec2,
 };
 use craft::math::math::{ColJc, FracKind, LimLoc, ScriptKind};
 use craft::math::{Arg, MNode, math_latex};
@@ -1195,6 +1196,39 @@ fn layout_stack(
 
 fn parse_nodes(latex: &str) -> Arg {
     math_latex::parse_latex(latex)
+}
+
+/// Measure an inline formula for layouts that position math themselves, such as plot legends.
+pub fn measure_formula(ui: &Ui, latex: &str, base_size: f32) -> Vec2 {
+    let nodes = parse_nodes(latex);
+    if nodes.is_empty() {
+        return Vec2::ZERO;
+    }
+    let layout = MathLayout {
+        ui,
+        color: Color32::WHITE,
+    };
+    let bbox = layout_arg(&layout, &nodes, base_size * 1.06, false);
+    vec2(bbox.width, bbox.height())
+}
+
+/// Paint an inline formula at `top_left` into a painter that is already clipped by the caller.
+pub fn paint_formula(
+    painter: &Painter,
+    ui: &Ui,
+    latex: &str,
+    top_left: Pos2,
+    base_size: f32,
+    color: Color32,
+) -> Vec2 {
+    let nodes = parse_nodes(latex);
+    if nodes.is_empty() {
+        return Vec2::ZERO;
+    }
+    let layout = MathLayout { ui, color };
+    let bbox = layout_arg(&layout, &nodes, base_size * 1.06, false);
+    bbox.paint(painter, top_left.x, top_left.y + bbox.ascent, color);
+    vec2(bbox.width, bbox.height())
 }
 
 /// Render a display formula. The returned response covers the formula's row.

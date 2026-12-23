@@ -141,7 +141,7 @@ impl Engine {
             }
         }
         EvalResponse {
-            outputs,
+            outputs: merge_same_dimension_plots(outputs),
             error: None,
         }
     }
@@ -1811,6 +1811,47 @@ impl Engine {
             }
         }
     }
+}
+
+fn plot_dimension(spec: &PlotSpec) -> u8 {
+    match spec {
+        PlotSpec::Plot2D(_) => 2,
+        PlotSpec::Plot3D(_) => 3,
+    }
+}
+
+fn merge_same_dimension_plots(outputs: Vec<EvalOutput>) -> Vec<EvalOutput> {
+    let mut merged: Vec<EvalOutput> = Vec::with_capacity(outputs.len());
+    for mut output in outputs {
+        if let Some(plot) = output.plot.take() {
+            let dimension = plot_dimension(&plot);
+            let target = merged.iter_mut().find(|existing| {
+                existing
+                    .plot
+                    .as_ref()
+                    .is_some_and(|spec| plot_dimension(spec) == dimension)
+            });
+            if let Some(existing) = target {
+                if let Some(spec) = existing.plot.as_mut() {
+                    let _ = spec.merge(plot);
+                    let (kind, text) = match spec {
+                        PlotSpec::Plot2D(data) => {
+                            ("plot2d", format!("[2D plot: {}]", data.title))
+                        }
+                        PlotSpec::Plot3D(data) => {
+                            ("plot3d", format!("[3D plot: {}]", data.title))
+                        }
+                    };
+                    existing.kind = kind.to_string();
+                    existing.text = text;
+                }
+                continue;
+            }
+            output.plot = Some(plot);
+        }
+        merged.push(output);
+    }
+    merged
 }
 
 fn ode_contains_marker(e: &Expr, dep: &str) -> bool {

@@ -107,9 +107,11 @@ parametric_plot3d([cos(t), sin(t), t/4], [t, 0, 8*%pi]);                   /* sp
 
 2D plots support drag-to-pan, Shift+wheel zoom, hover coordinates, legends, Reset, Box zoom and
 Uniform-axis buttons, plus double-click reset. 3D plots support drag-to-rotate, Shift+wheel zoom,
-Reset, shaded triangle meshes, bounding boxes/axes and double-click reset. Result blocks support
-Copy code / Copy LaTeX and right-click Plot 2D/3D. Plot data is saved in notebook outputs and
-embedded in PDF and LaTeX exports.
+Reset, shaded triangle meshes, bounding boxes/axes and double-click reset. Multiple plot commands
+in one cell overlay automatically when they share a dimension (2D or 3D), each with a distinct
+color and a typeset legend entry; mixed 2D/3D plots remain separate. Result blocks support Copy
+code / Copy LaTeX and right-click Plot 2D/3D. Plot data is saved in notebook outputs and embedded
+in PDF and LaTeX exports.
 
 ## Help, export and clipboard
 

@@ -15,6 +15,73 @@ pub enum PlotSpec {
     Plot3D(Plot3DData),
 }
 
+impl PlotSpec {
+    /// Merge another plot into this one when both have the same dimension.
+    pub fn merge(&mut self, other: PlotSpec) -> bool {
+        match (self, other) {
+            (PlotSpec::Plot2D(into), PlotSpec::Plot2D(from)) => {
+                into.merge(from);
+                true
+            }
+            (PlotSpec::Plot3D(into), PlotSpec::Plot3D(from)) => {
+                into.merge(from);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+fn merge_title(into: &mut String, other: &str) {
+    let other = other.trim();
+    if other.is_empty() {
+        return;
+    }
+    if into.trim().is_empty() {
+        *into = other.to_string();
+    } else if into.split(", ").all(|part| part != other) {
+        into.push_str(", ");
+        into.push_str(other);
+    }
+}
+
+impl Plot2DData {
+    pub fn merge(&mut self, mut other: Plot2DData) {
+        merge_title(&mut self.title, &other.title);
+        self.x_min = self.x_min.min(other.x_min);
+        self.x_max = self.x_max.max(other.x_max);
+        self.y_min = self.y_min.min(other.y_min);
+        self.y_max = self.y_max.max(other.y_max);
+        self.curves.extend(other.curves);
+        let next_series = self
+            .contours
+            .iter()
+            .map(|c| c.series)
+            .max()
+            .map_or(0, |max| max + 1);
+        for contour in &mut other.contours {
+            contour.series = contour.series.saturating_add(next_series);
+        }
+        self.contours.extend(other.contours);
+        self.points.extend(other.points);
+    }
+}
+
+impl Plot3DData {
+    pub fn merge(&mut self, other: Plot3DData) {
+        merge_title(&mut self.title, &other.title);
+        self.x_min = self.x_min.min(other.x_min);
+        self.x_max = self.x_max.max(other.x_max);
+        self.y_min = self.y_min.min(other.y_min);
+        self.y_max = self.y_max.max(other.y_max);
+        self.z_min = self.z_min.min(other.z_min);
+        self.z_max = self.z_max.max(other.z_max);
+        self.meshes.extend(other.meshes);
+        self.curves.extend(other.curves);
+        self.points.extend(other.points);
+    }
+}
+
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Plot2DData {
@@ -43,6 +110,8 @@ pub struct ContourSegment {
     pub x2: f64,
     pub y2: f64,
     pub level: f64,
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub series: usize,
 }
 
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -375,6 +444,7 @@ pub fn sample_contours_2d(
                         x2: crossings[1][0],
                         y2: crossings[1][1],
                         level,
+                        series: 0,
                     });
                 } else if crossings.len() == 4 {
                     segments.push(ContourSegment {
@@ -383,6 +453,7 @@ pub fn sample_contours_2d(
                         x2: crossings[1][0],
                         y2: crossings[1][1],
                         level,
+                        series: 0,
                     });
                     segments.push(ContourSegment {
                         x1: crossings[2][0],
@@ -390,6 +461,7 @@ pub fn sample_contours_2d(
                         x2: crossings[3][0],
                         y2: crossings[3][1],
                         level,
+                        series: 0,
                     });
                 }
             }

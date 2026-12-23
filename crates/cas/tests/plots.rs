@@ -136,3 +136,68 @@ fn plot3d_sqrt_sheets_meet_at_domain_boundaries() {
         assert!(edge_z < 1e-4, "sheet does not reach z=0 at boundary: {edge_z}");
     }
 }
+
+#[test]
+fn same_dimension_plots_in_one_cell_overlay() {
+    let mut e = Engine::new();
+    let response = e.evaluate(
+        "plot2d(sin(x), [x, -6, 6]);\nplot2d(cos(x), [x, -6, 6]);",
+    );
+    assert!(response.error.is_none(), "{:?}", response.error);
+    assert_eq!(response.outputs.len(), 1);
+    let output = &response.outputs[0];
+    assert_eq!(output.kind, "plot2d");
+    let Some(PlotSpec::Plot2D(data)) = &output.plot else {
+        panic!("expected merged 2d plot");
+    };
+    assert_eq!(data.curves.len(), 2);
+    assert_ne!(data.curves[0].label, data.curves[1].label);
+    assert!(data.title.contains("sin(x)") && data.title.contains("cos(x)"));
+
+    let response = e.evaluate(
+        "plot3d(sin(x)*cos(y), [x, -2, 2], [y, -2, 2]);\n\
+         plot3d(cos(x)*sin(y), [x, -2, 2], [y, -2, 2]);",
+    );
+    assert!(response.error.is_none(), "{:?}", response.error);
+    assert_eq!(response.outputs.len(), 1);
+    let Some(PlotSpec::Plot3D(data)) = &response.outputs[0].plot else {
+        panic!("expected merged 3d plot");
+    };
+    assert_eq!(data.meshes.len(), 2);
+    assert_ne!(data.meshes[0].label, data.meshes[1].label);
+}
+
+#[test]
+fn different_plot_dimensions_stay_separate_and_merge_bounds() {
+    let mut e = Engine::new();
+    let response = e.evaluate(
+        "plot2d(sin(x), [x, -1, 1]);\n\
+         plot3d(x+y, [x, -1, 1], [y, -1, 1]);\n\
+         plot2d(cos(x), [x, -2, 2]);",
+    );
+    assert!(response.error.is_none(), "{:?}", response.error);
+    assert_eq!(response.outputs.len(), 2);
+    let Some(PlotSpec::Plot2D(data)) = &response.outputs[0].plot else {
+        panic!("expected merged 2d plot");
+    };
+    assert_eq!(data.curves.len(), 2);
+    assert_eq!((data.x_min, data.x_max), (-2.0, 2.0));
+    assert!(matches!(response.outputs[1].plot, Some(PlotSpec::Plot3D(_))));
+
+    let response = e.evaluate(
+        "implicit_plot(x^2+y^2=1, [x, -2, 2], [y, -2, 2]);\n\
+         implicit_plot(x^2+y^2=2, [x, -2, 2], [y, -2, 2]);",
+    );
+    assert!(response.error.is_none(), "{:?}", response.error);
+    assert_eq!(response.outputs.len(), 1);
+    let Some(PlotSpec::Plot2D(data)) = &response.outputs[0].plot else {
+        panic!("expected merged implicit contour plot");
+    };
+    assert!(data.contours.iter().any(|c| c.series == 0));
+    assert!(data.contours.iter().any(|c| c.series == 1));
+
+    let first = e.evaluate("plot2d(sin(x), [x, -1, 1]);");
+    let second = e.evaluate("plot2d(cos(x), [x, -1, 1]);");
+    assert_eq!(first.outputs.len(), 1);
+    assert_eq!(second.outputs.len(), 1);
+}

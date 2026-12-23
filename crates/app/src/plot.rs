@@ -5,6 +5,8 @@ use craft::egui::{
     Align2, Color32, CornerRadius, FontFamily, FontId, Id, Painter, PointerButton, Pos2, Rect,
     Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
+use std::collections::HashMap;
+
 use mathcraft_cas::plot::{Plot2DData, Plot3DData, PlotSpec};
 
 use crate::app::Palette;
@@ -172,6 +174,7 @@ fn ticks(min: f64, max: f64, count: usize) -> Vec<f64> {
 }
 
 fn legend(
+    ui: &Ui,
     painter: &Painter,
     rect: Rect,
     palette: &Palette,
@@ -181,16 +184,59 @@ fn legend(
     if entries.is_empty() {
         return;
     }
-    let row_h = font_size + 6.0;
-    let max_width = entries
+    struct LegendItem {
+        color: Color32,
+        label: String,
+        latex: Option<String>,
+        size: Vec2,
+    }
+    let fallback_size = |label: &str| -> Vec2 {
+        let clipped: String = label.chars().take(64).collect();
+        painter
+            .layout_no_wrap(
+                clipped,
+                FontId::new(font_size, FontFamily::Proportional),
+                palette.text,
+            )
+            .size()
+    };
+    let items: Vec<LegendItem> = entries
         .iter()
-        .map(|(_, label)| label.chars().count() as f32 * font_size * 0.56 + 26.0)
-        .fold(0.0f32, f32::max)
-        .min(rect.width() - 16.0);
-    let height = entries.len() as f32 * row_h + 10.0;
+        .map(|(color, label)| {
+            let latex = mathcraft_cas::parser::parse_expr(label.trim())
+                .ok()
+                .map(|expr| mathcraft_cas::format::latex(&expr));
+            let size = latex
+                .as_ref()
+                .map(|latex| crate::math_render::measure_formula(ui, latex, font_size))
+                .filter(|size| size.x > 0.0 && size.y > 0.0)
+                .unwrap_or_else(|| fallback_size(label));
+            LegendItem {
+                color: *color,
+                label: label.clone(),
+                latex,
+                size,
+            }
+        })
+        .collect();
+    let swatch_width = 16.0;
+    let gap = 8.0;
+    let padding = 8.0;
+    let label_width = items
+        .iter()
+        .map(|item| item.size.x)
+        .fold(0.0f32, f32::max);
+    let row_height = items
+        .iter()
+        .map(|item| item.size.y)
+        .fold(font_size + 2.0, f32::max)
+        + 6.0;
+    let box_width = (swatch_width + gap + label_width + padding * 2.0)
+        .clamp(60.0, (rect.width() - 16.0).max(60.0));
+    let height = items.len() as f32 * row_height + 10.0;
     let box_rect = Rect::from_min_size(
-        pos2(rect.right() - max_width - 8.0, rect.top() + 8.0),
-        vec2(max_width, height),
+        pos2(rect.right() - box_width - 8.0, rect.top() + 8.0),
+        vec2(box_width, height),
     );
     painter.rect_filled(box_rect, CornerRadius::same(5), alpha(palette.panel, 0.88));
     painter.rect_stroke(
@@ -199,20 +245,41 @@ fn legend(
         Stroke::new(1.0, palette.divider),
         StrokeKind::Inside,
     );
-    for (index, (color, label)) in entries.iter().enumerate() {
-        let y = box_rect.top() + 5.0 + index as f32 * row_h + font_size * 0.5;
-        painter.line_segment(
-            [pos2(box_rect.left() + 7.0, y), pos2(box_rect.left() + 19.0, y)],
-            Stroke::new(2.2, *color),
+    let legend_painter = painter.with_clip_rect(box_rect);
+    for (index, item) in items.iter().enumerate() {
+        let row_center =
+            box_rect.top() + 5.0 + index as f32 * row_height + row_height * 0.5;
+        let swatch_left = box_rect.left() + padding;
+        legend_painter.line_segment(
+            [
+                pos2(swatch_left, row_center),
+                pos2(swatch_left + swatch_width, row_center),
+            ],
+            Stroke::new(2.2, item.color),
         );
-        let clipped: String = label.chars().take(48).collect();
-        painter.text(
-            pos2(box_rect.left() + 24.0, y),
-            Align2::LEFT_CENTER,
-            clipped,
-            FontId::new(font_size, FontFamily::Proportional),
-            palette.text,
-        );
+        let label_pos = pos2(swatch_left + swatch_width + gap, row_center);
+        let rendered = item.latex.as_ref().is_some_and(|latex| {
+            crate::math_render::paint_formula(
+                &legend_painter,
+                ui,
+                latex,
+                pos2(label_pos.x, row_center - item.size.y * 0.5),
+                font_size,
+                palette.text,
+            )
+            .x
+                > 0.0
+        });
+        if !rendered {
+            let clipped: String = item.label.chars().take(64).collect();
+            legend_painter.text(
+                label_pos,
+                Align2::LEFT_CENTER,
+                clipped,
+                FontId::new(font_size, FontFamily::Proportional),
+                palette.text,
+            );
+        }
     }
 }
 
@@ -486,19 +553,26 @@ fn show_2d(ui: &mut Ui, data: &Plot2DData, id_salt: &str, palette: &Palette) {
 
     // Contour lines.
     if !data.contours.is_empty() {
-        let (lmin, lmax) = data
-            .contours
-            .iter()
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), c| {
-                (lo.min(c.level), hi.max(c.level))
-            });
-        let single_level = (lmax - lmin).abs() < 1e-12;
+        let mut series_bounds: HashMap<usize, (f64, f64)> = HashMap::new();
         for contour in &data.contours {
-            let color = if single_level {
-                colors[0]
+            let bounds = series_bounds
+                .entry(contour.series)
+                .or_insert((contour.level, contour.level));
+            bounds.0 = bounds.0.min(contour.level);
+            bounds.1 = bounds.1.max(contour.level);
+        }
+        for contour in &data.contours {
+            let (lmin, lmax) = series_bounds[&contour.series];
+            let series_color = colors[contour.series % colors.len()];
+            let color = if (lmax - lmin).abs() < 1e-12 {
+                series_color
             } else {
                 let t = ((contour.level - lmin) / (lmax - lmin)) as f32;
-                blend(colors[0], colors[3], t)
+                blend(
+                    series_color,
+                    colors[(contour.series + 3) % colors.len()],
+                    t,
+                )
             };
             let a = pos2(map_x(contour.x1), map_y(contour.y1));
             let b = pos2(map_x(contour.x2), map_y(contour.y2));
@@ -551,7 +625,7 @@ fn show_2d(ui: &mut Ui, data: &Plot2DData, id_salt: &str, palette: &Palette) {
         FontId::new(12.5, FontFamily::Proportional),
         palette.text,
     );
-    legend(&painter, plot_rect, palette, &legend_entries, 10.5);
+    legend(ui, &painter, plot_rect, palette, &legend_entries, 10.5);
 
     // Hover coordinate readout.
     if let Some(pos) = response.hover_pos() {
@@ -843,7 +917,7 @@ fn show_3d(ui: &mut Ui, data: &Plot3DData, id_salt: &str, palette: &Palette) {
         painter.circle_stroke(pos, 4.5, Stroke::new(1.0, palette.text));
     }
 
-    legend(&painter, plot_rect, palette, &legend_entries, 10.5);
+    legend(ui, &painter, plot_rect, palette, &legend_entries, 10.5);
     painter.text(
         pos2(rect.left() + 12.0, rect.top() + 9.0),
         Align2::LEFT_TOP,
