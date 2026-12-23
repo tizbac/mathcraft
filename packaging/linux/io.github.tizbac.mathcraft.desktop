@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=MathCraft
+GenericName=Symbolic Notebook
+Comment=A local-first symbolic notebook with a Rust CAS and live formula rendering
+Exec=mathcraft %F
+TryExec=mathcraft
+Icon=io.github.tizbac.mathcraft
+Terminal=false
+StartupNotify=true
+StartupWMClass=io.github.tizbac.mathcraft
+Categories=Education;Math;
+Keywords=math;algebra;calculus;cas;notebook;maxima;symbolic;
+MimeType=application/x-mathcraft-notebook;application/json;

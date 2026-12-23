@@ -1,0 +1,10 @@
+[package]
+name = "mathcraft-cas"
+version = "0.1.0"
+edition = "2024"
+description = "Dependency-free symbolic algebra core for MathCraft"
+license = "GPL-2.0-or-later"
+publish = false
+
+[lib]
+name = "mathcraft_cas"

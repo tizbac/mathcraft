@@ -1,0 +1,68 @@
+# .deb and .rpm packages (nfpm: https://nfpm.goreleaser.com). Run by package.sh, which stages
+# the file tree, substitutes ${STAGE}, and exports VERSION and NFPM_ARCH.
+name: ${NFPM_NAME}
+arch: ${NFPM_ARCH}
+platform: linux
+version: ${VERSION}
+version_schema: semver
+release: 1
+section: math
+priority: optional
+maintainer: ${MATHCRAFT_MAINTAINER}
+vendor: Tiziano Bacocco
+homepage: https://github.com/tizbac/mathcraft
+license: GPL-2.0-or-later
+description: |-
+  Local-first symbolic notebook with a Rust computer algebra engine.
+  Includes mathcraft, the notebook desktop app, and mathcraft-cas, the command-line CAS.
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.35)
+      - libgcc-s1
+      - libxkbcommon0
+      - libvulkan1 | libegl1
+    recommends:
+      - libwayland-client0
+      - libx11-6
+      - libx11-xcb1
+      - libxkbcommon-x11-0
+      - libxcursor1
+      - libxi6
+      - libxrandr2
+      - mesa-vulkan-drivers
+      - xdg-desktop-portal
+  rpm:
+    depends:
+      - libc.so.6()(64bit)
+      - libm.so.6(GLIBC_2.35)(64bit)
+      - libgcc_s.so.1()(64bit)
+      - libxkbcommon.so.0()(64bit)
+      - (libvulkan.so.1()(64bit) or libEGL.so.1()(64bit))
+    recommends:
+      - libwayland-client
+      - libX11
+      - libX11-xcb
+      - libxkbcommon-x11
+      - libXcursor
+      - libXi
+      - libXrandr
+      - mesa-vulkan-drivers
+      - xdg-desktop-portal
+contents:
+  - src: ${STAGE}/usr/bin/${NFPM_BIN}
+    dst: /usr/bin/${NFPM_BIN}
+    file_info: { mode: 0755 }
+  - src: ${STAGE}/usr/bin/${NFPM_CLI}
+    dst: /usr/bin/${NFPM_CLI}
+    file_info: { mode: 0755 }
+  - src: ${STAGE}/usr/share/applications/${NFPM_APP_ID}.desktop
+    dst: /usr/share/applications/${NFPM_APP_ID}.desktop
+  - src: ${STAGE}/usr/share/metainfo/${NFPM_APP_ID}.metainfo.xml
+    dst: /usr/share/metainfo/${NFPM_APP_ID}.metainfo.xml
+  - src: ${STAGE}/usr/share/icons/hicolor/
+    dst: /usr/share/icons/hicolor/
+    type: tree
+  - src: ${STAGE}/usr/share/doc/${NFPM_NAME}/
+    dst: /usr/share/doc/${NFPM_NAME}/
+    type: tree

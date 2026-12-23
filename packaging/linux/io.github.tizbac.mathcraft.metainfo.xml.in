@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.tizbac.mathcraft</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-2.0-or-later</project_license>
+  <name>MathCraft</name>
+  <summary>A local-first symbolic notebook with a Rust CAS</summary>
+  <developer id="io.github.tizbac">
+    <name>Tiziano Bacocco</name>
+  </developer>
+  <description>
+    <p>
+      MathCraft is a standalone symbolic notebook written in Rust. It combines a Maxima-compatible
+      computer algebra core with a native notebook interface and live typeset formula rendering.
+      Notebooks are saved locally and can be imported and exported as .mthc files.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.tizbac.mathcraft.desktop</launchable>
+  <icon type="stock">io.github.tizbac.mathcraft</icon>
+  <url type="homepage">https://github.com/tizbac/mathcraft</url>
+  <url type="bugtracker">https://github.com/tizbac/mathcraft/issues</url>
+  <url type="vcs-browser">https://github.com/tizbac/mathcraft</url>
+  <categories>
+    <category>Education</category>
+    <category>Math</category>
+    <category>Science</category>
+  </categories>
+  <keywords>
+    <keyword>math</keyword>
+    <keyword>algebra</keyword>
+    <keyword>calculus</keyword>
+    <keyword>cas</keyword>
+    <keyword>notebook</keyword>
+  </keywords>
+  <provides>
+    <binary>mathcraft</binary>
+    <binary>mathcraft-cas</binary>
+    <mediatype>application/x-mathcraft-notebook</mediatype>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

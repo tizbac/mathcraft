@@ -1,0 +1,119 @@
+# MathCraft
+
+A standalone, local-first symbolic notebook written in Rust. It combines:
+
+- **`crates/cas`** — a dependency-free Rust computer-algebra engine. It parses Maxima-style
+  syntax and supports exact rational arithmetic, symbolic simplification, expansion, factoring,
+  differentiation, integration (including polynomial integration by parts), finite limits and
+  Taylor polynomials, solving linear/quadratic/cubic-with-rational-roots equations, matrices
+  (including `A . B` multiplication and `invert`), lists, finite sums/products, `makelist`,
+  user-defined functions (`f(x) := ...`), assignments and substitutions, plus plain-text and
+  LaTeX output.
+- **`crates/app`** — the desktop notebook UI, called **MathCraft**, built with
+  [storytold's craft-libs](https://github.com/storytold/craft-libs) (`craft` facade, `craft-ui`
+  widgets and app shell, `craft-theme` themes, `craft-settings` preferences, and `craft-math`
+  for the OMML math tree).  Formulas are typeset natively with a KaTeX-inspired layout engine
+  (fractions, radicals, scripts, stretched delimiters, matrices, accents and operators), without
+  a browser or JavaScript runtime.
+- **Notebooks** — create, rename, delete, import/export `.mthc` JSON files, and auto-save a local
+  notebook library. Markdown cells support headings, lists, code, emphasis, inline `$...$`
+  formulas and `$$...$$` display formulas. Input cells evaluate with **Ctrl+Enter** or **Run**.
+
+## Build and run
+
+Prerequisites: Rust 1.95+ (the project uses edition 2024), a working desktop/GPU environment,
+and `pkg-config`-free pure-Rust crates from crates.io plus the pinned storytold craft-libs/egui
+forks (fetched by Cargo).
+
+```sh
+cd interfaces/mathcraft
+cargo build -p mathcraft
+cargo run -p mathcraft        # desktop app
+```
+
+The command-line engine is also self-contained and useful natively:
+
+```sh
+cargo run -p mathcraft-cas -- 'diff(sin(x)*x, x);'
+printf 'factor(x^2-1);\n' | cargo run -p mathcraft-cas
+```
+
+## WebAssembly and Linux packages
+
+The browser build lives in `crates/web` and uses the exact same `MathCraftApp` UI library as the
+desktop binary (`mathcraft_app::app::MathCraftApp`); only persistence and file dialogs use browser
+equivalents (`localStorage`, browser picker/download). It is built with [Trunk](https://trunkrs.dev/):
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install trunk --locked
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+bash packaging/web/package.sh        # dist/release/mathcraft-web-<version>.zip
+```
+
+The resulting zip is a self-contained static site (WebGPU with WebGL2 fallback); notebooks and
+preferences are stored in `localStorage`, and import/export use the browser file picker and
+downloads.
+
+Linux packages are built with:
+
+```sh
+bash packaging/linux/package.sh      # .deb, .rpm, .AppImage and .tar.gz in dist/release/
+```
+
+The script stages a FHS tree under `packaging/linux` and uses `nfpm` for deb/rpm and pinned
+`appimagetool`/type2-runtime downloads for the AppImage. Packages contain `mathcraft` and the
+`mathcraft-cas` command-line engine, a desktop entry, AppStream metadata and hicolor icons.
+
+GitHub Actions workflows live in `.github/workflows/`:
+
+- `ci.yml` — runs the Maxima compatibility e2e suite and app tests, builds the WebAssembly zip,
+  and builds Linux packages on every push/PR.
+- `release.yml` — builds the same artifacts on `v*` tags and attaches them to the GitHub release.
+
+## Tests
+
+```sh
+cargo test -p mathcraft-cas                     # unit tests
+cargo test -p mathcraft-cas --test e2e_maxima   # compatibility against installed maxima
+```
+
+`e2e_maxima.rs` runs 100 cases through both MathCraft and
+`maxima --very-quiet --no-init`, then asks Maxima itself whether the two results are equivalent
+(`is(equal(...))`, with a `ratsimp(trigsimp(mc - mx)) = 0` fallback for scalar expressions).
+List results of equations are compared as sets because Maxima's root order can vary. If
+`maxima` is not on `PATH`, the test prints `SKIPPED` and passes.
+
+## Scope
+
+MathCraft deliberately implements a broad, tested subset of Maxima's language and algebra in
+one self-contained Rust crate; it is not a line-for-line port of the entire decades-old Maxima
+codebase. Unsupported commands return an explicit error instead of guessing. The compatibility
+suite documents the behaviors currently checked against Maxima 5.x.
+
+## Layout
+
+```
+interfaces/mathcraft/
+  Cargo.toml            workspace (cas + desktop app)
+  crates/cas/           dependency-free symbolic algebra core
+    src/ast.rs          expression tree and rational helpers
+    src/parser.rs       Maxima-like reader
+    src/simplify.rs     canonical simplification, expansion, numeric evaluation
+    src/calculus.rs     differentiation, integration, solving, factoring
+    src/algebra.rs      rational combination, trig rewriting, limits, Taylor series
+    src/format.rs       plain-text and LaTeX writers
+    src/session.rs      evaluation session, variables, functions, matrix/list commands
+    tests/e2e_maxima.rs end-to-end comparison against the maxima binary
+  crates/app/           desktop notebook UI and math typesetter (shared library + native binary)
+    src/lib.rs          shared app modules
+    src/main.rs         native binary entry point
+    src/app.rs          craft-ui shell, sidebar, notebook workspace, toolbar (native + wasm)
+    src/math_render.rs  native KaTeX-like formula layout and Markdown renderer
+    src/notebook.rs     notebook model, local/fs and localStorage libraries, import/export
+    src/prefs.rs        craft-settings preferences
+  crates/web/           browser shell for Trunk/WebAssembly
+  assets/app-icon/      app icon (SVG and generated PNG sizes)
+  packaging/            Linux packages and web bundle scripts
+  .github/workflows/    CI and release actions
+```

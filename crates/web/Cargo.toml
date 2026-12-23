@@ -1,0 +1,19 @@
+[package]
+name = "mathcraft-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "MathCraft in the browser (eframe web runner)"
+publish = false
+
+[[bin]]
+name = "mathcraft-web"
+path = "src/main.rs"
+
+[dependencies]
+mathcraft = { path = "../app" }
+craft = { workspace = true, features = ["ui", "ui-app", "settings", "math"] }
+log = { workspace = true }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasElement", "HtmlElement", "Window"] }
