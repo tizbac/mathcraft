@@ -618,6 +618,21 @@ impl Engine {
                 };
                 if equations.len() == 1 && vars.len() == 1 {
                     solve(&equations[0], &vars[0])
+                } else if equations.len() == 1 {
+                    // One equation in several variables: express the last listed variable as a
+                    // function of the others (for example the upper/lower branches of a circle).
+                    let equation = &equations[0];
+                    let mut errors = Vec::new();
+                    for var in vars.iter().rev() {
+                        match solve(equation, var) {
+                            Ok(result) => return Ok(result),
+                            Err(error) => errors.push(error),
+                        }
+                    }
+                    return Err(format!(
+                        "solve: could not solve equation for any listed variable ({})",
+                        errors.join("; ")
+                    ));
                 } else {
                     solve_system(&equations, &vars)
                 }

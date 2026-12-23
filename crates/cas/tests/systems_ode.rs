@@ -44,6 +44,10 @@ fn solves_nonlinear_two_variable_systems() {
         eval("solve(x^2+y^2=4,y);"),
         "[y = -sqrt(-x^2 + 4), y = sqrt(-x^2 + 4)]"
     );
+    assert_eq!(
+        eval("solve(x^2+y^2=0.5,[x,y]);"),
+        "[y = -sqrt(-x^2 + 0.5), y = sqrt(-x^2 + 0.5)]"
+    );
 }
 
 #[test]

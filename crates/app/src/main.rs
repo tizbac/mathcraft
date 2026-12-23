@@ -13,7 +13,8 @@ fn main() {
         "mathcraft",
         "MathCraft",
         Defaults::new([1180.0, 820.0], [760.0, 520.0]),
-    );
+    )
+    .icon(include_bytes!("../../../assets/app-icon/mathcraft-256.png"));
     if let Err(error) = run(spec, MathCraftApp::new) {
         eprintln!("mathcraft: {error:?}");
         std::process::exit(1);

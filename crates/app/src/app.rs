@@ -132,6 +132,28 @@ enum Action {
     },
 }
 
+fn plot_expression_text(raw: &str) -> String {
+    let parsed = mathcraft_cas::parser::parse_expr(raw.trim());
+    match parsed {
+        Ok(mathcraft_cas::ast::Expr::List(items)) if !items.is_empty() => {
+            let mut parts = Vec::new();
+            for item in &items {
+                match item {
+                    mathcraft_cas::ast::Expr::Eq(_, rhs) => {
+                        parts.push(mathcraft_cas::format::plain(rhs))
+                    }
+                    mathcraft_cas::ast::Expr::List(_) => return raw.to_string(),
+                    other => parts.push(mathcraft_cas::format::plain(other)),
+                }
+            }
+            format!("[{}]", parts.join(", "))
+        }
+        Ok(mathcraft_cas::ast::Expr::Eq(_, rhs)) => mathcraft_cas::format::plain(&rhs),
+        Ok(other) => mathcraft_cas::format::plain(&other),
+        Err(_) => raw.to_string(),
+    }
+}
+
 pub struct MathCraftApp {
     engine: Engine,
     host: Arc<Host>,
@@ -749,6 +771,7 @@ impl MathCraftApp {
                     expression,
                     dimensions,
                 } => {
+                    let expression = plot_expression_text(&expression);
                     let source = if dimensions == 3 {
                         format!("plot3d({expression}, [x, -6, 6], [y, -6, 6]);")
                     } else {
@@ -1632,5 +1655,20 @@ impl MathCraftApp {
             self.apply_actions(actions);
             ui.ctx().request_repaint();
         }
+    }
+}
+
+#[cfg(test)]
+mod plot_expression_tests {
+    use super::plot_expression_text;
+
+    #[test]
+    fn plot_expression_text_extracts_equation_rhs() {
+        assert_eq!(
+            plot_expression_text("[y = -sqrt(-x^2 + 0.5), y = sqrt(-x^2 + 0.5)]"),
+            "[-sqrt(-x^2 + 0.5), sqrt(-x^2 + 0.5)]"
+        );
+        assert_eq!(plot_expression_text("y = x^2 - 1"), "x^2 - 1");
+        assert_eq!(plot_expression_text("sin(x)"), "sin(x)");
     }
 }

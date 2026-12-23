@@ -566,6 +566,11 @@ fn cases() -> Vec<Case> {
             setup: "",
             input: "solve(x^2+y^2=4,y)",
         },
+        Case {
+            name: "solve circle as function of x",
+            setup: "",
+            input: "solve(x^2+y^2=0.5,y)",
+        },
         // Linear algebra and transforms
         Case {
             name: "rank of singular matrix",

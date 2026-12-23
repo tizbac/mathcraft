@@ -112,11 +112,23 @@ cargo test -p mathcraft-cas                     # unit tests
 cargo test -p mathcraft-cas --test e2e_maxima   # compatibility against installed maxima
 ```
 
-`e2e_maxima.rs` runs 125 cases through both MathCraft and
+`e2e_maxima.rs` runs 126 cases through both MathCraft and
 `maxima --very-quiet --no-init`, then asks Maxima itself whether the two results are equivalent
 (`is(equal(...))`, with a `ratsimp(trigsimp(mc - mx)) = 0` fallback for scalar expressions).
 List results of equations are compared as sets because Maxima's root order can vary. If
 `maxima` is not on `PATH`, the test prints `SKIPPED` and passes.
+
+## Icon, launcher and Linux AppImage
+
+MathCraft ships an SVG/PNG application icon (`assets/app-icon/`), a `mathcraft` desktop
+launcher (`packaging/linux/io.github.tizbac.mathcraft.desktop`) and AppStream metadata.
+`packaging/linux/package.sh` builds an AppImage (plus `.deb`, `.rpm` and `.tar.gz`) with the
+launcher, icon and embedded `mathcraft-cas` CLI:
+
+```sh
+bash packaging/linux/package.sh                    # all formats
+bash packaging/linux/package.sh --formats appimage # AppImage only
+```
 
 ## Scope
 

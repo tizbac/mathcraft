@@ -215,8 +215,8 @@ pub const SECTIONS: &[HelpSection] = &[
             ),
             entry!(
                 "solve(eq, var)   /   solve([eq1, eq2, ...], [x, y, ...])",
-                "Solve a single polynomial equation or a system of equations. Linear systems eliminate variables directly; nonlinear two-variable polynomial systems use exact resultants and verify every root. A single equation returns a list of equations; a system returns a list of solution lists.",
-                "solve(x^2 - 5*x + 6 = 0, x); solve([x^2+y^2=25, x*y=12], [x,y]);"
+                "Solve a single polynomial equation or a system of equations. Giving one equation and several variables expresses the last variable as a function of the others (for example a circle as upper/lower branches). Linear systems eliminate variables directly; nonlinear two-variable polynomial systems use exact resultants and verify every root. A single equation returns a list of equations; a system returns a list of solution lists.",
+                "solve(x^2 + y^2 = 0.5, [x,y]); solve([x^2+y^2=25, x*y=12], [x,y]);"
             ),
             entry!(
                 "nsolve(eq, var, guess)   /   find_root(eq, var, a, b)",
