@@ -337,7 +337,7 @@ fn tokenize(input: &str) -> Result<Vec<Token>, String> {
     let len = chars.len();
     while i < len {
         let c = chars[i];
-        if c.is_whitespace() {
+        if c.is_whitespace() || c == '\'' {
             i += 1;
             continue;
         }

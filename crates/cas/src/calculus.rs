@@ -460,6 +460,147 @@ pub fn solve(e: &Expr, var: &str) -> Result<Expr, String> {
     Ok(Expr::List(solutions))
 }
 
+fn equation_field(e: &Expr) -> Expr {
+    match e {
+        Expr::Eq(lhs, rhs) => simplify_add(vec![
+            (**lhs).clone(),
+            simplify_mul(vec![num(-1), (**rhs).clone()]),
+        ]),
+        other => simplify(other),
+    }
+}
+
+fn contains_any_var(e: &Expr, vars: &[String]) -> bool {
+    vars.iter().any(|var| e.contains_var(var))
+}
+
+/// Solve a system of equations for several variables.
+///
+/// Equations may be linear or nonlinear. A variable is eliminated whenever an equation is linear in
+/// it with a coefficient free of all unknowns; the remaining univariate equation is solved with
+/// [`solve`]. Returns a list of solution lists (each a list of equations).
+pub fn solve_system(equations: &[Expr], vars: &[String]) -> Result<Expr, String> {
+    if vars.is_empty() {
+        return Err("solve: variable list is empty".to_string());
+    }
+    let mut unique = Vec::new();
+    for var in vars {
+        if !unique.iter().any(|v| v == var) {
+            unique.push(var.clone());
+        }
+    }
+    let fields: Vec<Expr> = equations
+        .iter()
+        .map(equation_field)
+        .collect();
+    let solutions = solve_system_rec(&fields, &unique)?;
+    let mut result = Vec::new();
+    for solution in solutions {
+        let mut list = Vec::new();
+        for var in vars {
+            if let Some((_, value)) = solution.iter().find(|(name, _)| name == var) {
+                list.push(eq(sym(var), value.clone()));
+            }
+        }
+        result.push(Expr::List(list));
+    }
+    Ok(Expr::List(result))
+}
+
+fn solve_system_rec(
+    equations: &[Expr],
+    vars: &[String],
+) -> Result<Vec<Vec<(String, Expr)>>, String> {
+    let mut fields = Vec::new();
+    for equation in equations {
+        let field = simplify(equation);
+        if !contains_any_var(&field, vars) {
+            if !field.is_zero() {
+                return Ok(Vec::new());
+            }
+            continue;
+        }
+        fields.push(field);
+    }
+    if vars.is_empty() {
+        return Ok(vec![Vec::new()]);
+    }
+    if fields.is_empty() {
+        return Err("solve: fewer equations than variables".to_string());
+    }
+
+    for (eq_index, field) in fields.iter().enumerate() {
+        for (var_index, var) in vars.iter().enumerate() {
+            if let Some((coefficient, rest)) = linear_in(field, var) {
+                if !coefficient.is_zero() && !contains_any_var(&coefficient, vars) {
+                    let value = simplify(&make_div(make_neg(rest), coefficient));
+                    let var_expr = sym(var);
+                    let mut remaining = Vec::new();
+                    for (index, other) in fields.iter().enumerate() {
+                        if index == eq_index {
+                            continue;
+                        }
+                        remaining.push(simplify(&substitute_expr(other, &var_expr, &value)));
+                    }
+                    let mut rest_vars = vars.to_vec();
+                    rest_vars.remove(var_index);
+                    let sub_solutions = solve_system_rec(&remaining, &rest_vars)?;
+                    let mut out = Vec::new();
+                    for solution in sub_solutions {
+                        let mut value = value.clone();
+                        for (name, replacement) in &solution {
+                            value = simplify(&substitute_expr(&value, &sym(name), replacement));
+                        }
+                        let mut solution = solution;
+                        solution.push((var.clone(), simplify(&value)));
+                        out.push(solution);
+                    }
+                    return Ok(out);
+                }
+            }
+        }
+    }
+
+    if vars.len() == 1 {
+        let var = &vars[0];
+        let equation = &fields[0];
+        let solved = solve(equation, var)?;
+        let roots: Vec<Expr> = match solved {
+            Expr::List(items) => items
+                .into_iter()
+                .map(|item| match item {
+                    Expr::Eq(_, rhs) => *rhs,
+                    other => other,
+                })
+                .collect(),
+            other => vec![other],
+        };
+        let mut out = Vec::new();
+        for root in roots {
+            let mut valid = true;
+            for field in &fields {
+                let check = simplify(&expand(&substitute_expr(field, &sym(var), &root)));
+                if !check.is_zero() {
+                    valid = false;
+                    break;
+                }
+            }
+            if valid {
+                out.push(vec![(
+                    var.clone(),
+                    simplify(&crate::algebra::ratsimp(&root)),
+                )]);
+            }
+        }
+        return Ok(out);
+    }
+
+    Err(
+        "solve: system needs a linear equation with coefficients free of the unknowns to eliminate a variable"
+            .to_string(),
+    )
+}
+
 fn solve_coeffs(mut coeffs: Vec<Expr>) -> Result<Vec<Expr>, String> {
     let mut roots: Vec<Expr> = Vec::new();
     // Peel rational roots until at most a quadratic remains.

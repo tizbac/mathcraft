@@ -214,9 +214,25 @@ pub const SECTIONS: &[HelpSection] = &[
                 "taylor(sin(x), x, 0, 5);"
             ),
             entry!(
-                "solve(eq, var)",
-                "Solve linear, quadratic, or higher-degree polynomial equations when rational factors can be found. Returns a list of equations.",
-                "solve(x^2 - 5*x + 6 = 0, x);"
+                "solve(eq, var)   /   solve([eq1, eq2, ...], [x, y, ...])",
+                "Solve a single polynomial equation or a system of equations. Systems eliminate unknowns using linear equations with coefficients free of the unknowns, then solve the remaining polynomial equations. A single equation returns a list of equations; a system returns a list of solution lists.",
+                "solve(x^2 - 5*x + 6 = 0, x); solve([x+y=3, x*y=2], [x,y]);"
+            ),
+        ],
+    },
+    HelpSection {
+        title: "Differential equations",
+        summary: "Symbolic ordinary differential equations with Maxima-style `ode2` syntax. A leading quote before `diff` is accepted for Maxima compatibility.",
+        entries: &[
+            entry!(
+                "ode2(eq, y, x)   /   dsolve(eq, y, x)   /   odesolve(eq, y, x)",
+                "Solve a first-order linear equation `y' + P(x)y = Q(x)`, a first-order separable equation, a directly integrable second-order equation `y'' = f(x)`, or a homogeneous second-order constant-coefficient equation. Use `diff(y, x)` or `diff(y, x, 2)` (optionally quoted as `'diff(...)`). First-order constants use `%c`; second-order constants use `%k1` and `%k2`.",
+                "ode2('diff(y,x)=x*y, y, x); ode2('diff(y,x)+2*y=exp(x), y, x);"
+            ),
+            entry!(
+                "Second-order constant-coefficient ODEs",
+                "Homogeneous equations `a*y'' + b*y' + c*y = 0` produce exponential solutions for distinct or repeated roots and sine/cosine solutions for complex roots. Directly integrable equations `y'' = f(x)` are integrated twice.",
+                "ode2('diff(y,x,2)-3*'diff(y,x)+2*y=0, y, x); ode2('diff(y,x,2)+y=0, y, x);"
             ),
         ],
     },
@@ -542,7 +558,7 @@ mod tests {
             "parametric_plot", "polar_plot", "implicit_plot3d", "plot_implicit3d",
             "isosurface", "parametric_plot3d", "sin(", "cos(", "tan(", "sinh(",
             "cosh(", "tanh(", "exp(", "log(", "sqrt(", "abs(", "floor(", "ceiling",
-            "ceil(", "round(",
+            "ceil(", "round(", "ode2(", "dsolve(", "odesolve(", "solve([",
         ] {
             assert!(all.contains(needle), "help is missing {needle}");
         }

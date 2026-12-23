@@ -530,6 +530,63 @@ fn cases() -> Vec<Case> {
             setup: "",
             input: "ev(x^2+3*x,x=2)",
         },
+        // Systems of equations
+        Case {
+            name: "solve linear system",
+            setup: "",
+            input: "solve([x+y=3,x-y=1],[x,y])",
+        },
+        Case {
+            name: "solve nonlinear system",
+            setup: "",
+            input: "solve([x+y=3,x*y=2],[x,y])",
+        },
+        Case {
+            name: "solve three-variable system",
+            setup: "",
+            input: "solve([x+y+z=6,x-y=2,y+z=5],[x,y,z])",
+        },
+        // Differential equations
+        Case {
+            name: "ode2 first-order linear homogeneous",
+            setup: "",
+            input: "ode2('diff(y,x)=x*y,y,x)",
+        },
+        Case {
+            name: "ode2 first-order linear inhomogeneous",
+            setup: "",
+            input: "ode2('diff(y,x)+2*y=exp(x),y,x)",
+        },
+        Case {
+            name: "ode2 first-order pure integration",
+            setup: "",
+            input: "ode2('diff(y,x)=x^2,y,x)",
+        },
+        Case {
+            name: "ode2 separable implicit",
+            setup: "",
+            input: "ode2('diff(y,x)=y^2,y,x)",
+        },
+        Case {
+            name: "ode2 second-order distinct roots",
+            setup: "",
+            input: "ode2('diff(y,x,2)-3*'diff(y,x)+2*y=0,y,x)",
+        },
+        Case {
+            name: "ode2 second-order repeated root",
+            setup: "",
+            input: "ode2('diff(y,x,2)-2*'diff(y,x)+y=0,y,x)",
+        },
+        Case {
+            name: "ode2 second-order trigonometric",
+            setup: "",
+            input: "ode2('diff(y,x,2)+y=0,y,x)",
+        },
+        Case {
+            name: "ode2 second-order direct integration",
+            setup: "",
+            input: "ode2('diff(y,x,2)=2*x,y,x)",
+        },
     ]
 }
 

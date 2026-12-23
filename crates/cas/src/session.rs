@@ -6,7 +6,9 @@ use crate::algebra::{
     coeff, degree, denominator, limit_expr, numerator, ratsimp, taylor, trigexpand, trigsimp,
 };
 use crate::ast::{Expr, eq, num, sym};
-use crate::calculus::{differentiate, factor as factor_expr, integrate, solve, substitute_expr};
+use crate::calculus::{
+    differentiate, factor as factor_expr, integrate, solve, solve_system, substitute_expr,
+};
 use crate::format::{latex, plain};
 use crate::parser::parse_program;
 use crate::plot::{
@@ -448,6 +450,64 @@ impl Engine {
         Ok(sym("plot"))
     }
 
+    fn eval_ode_expr(
+        &mut self,
+        e: &Expr,
+        dep: &str,
+        indep: &str,
+    ) -> Result<Expr, String> {
+        if !ode_contains_marker(e, dep) {
+            return self.eval_expr(e);
+        }
+        match e {
+            Expr::Sym(name) if name == dep => Ok(e.clone()),
+            Expr::Call(name, args)
+                if name.eq_ignore_ascii_case("diff")
+                    || (name == dep && args.len() == 1) =>
+            {
+                Ok(e.clone())
+            }
+            Expr::Add(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    out.push(self.eval_ode_expr(item, dep, indep)?);
+                }
+                Ok(simplify_add(out))
+            }
+            Expr::Mul(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    out.push(self.eval_ode_expr(item, dep, indep)?);
+                }
+                Ok(simplify_mul(out))
+            }
+            Expr::Pow(base, exp) => Ok(simplify_pow(
+                self.eval_ode_expr(base, dep, indep)?,
+                self.eval_ode_expr(exp, dep, indep)?,
+            )),
+            Expr::Eq(a, b) => {
+                let a = self.eval_ode_expr(a, dep, indep)?;
+                let b = self.eval_ode_expr(b, dep, indep)?;
+                Ok(eq(simplify(&a), simplify(&b)))
+            }
+            Expr::List(items) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    out.push(self.eval_ode_expr(item, dep, indep)?);
+                }
+                Ok(Expr::List(out))
+            }
+            Expr::Call(name, args) => {
+                let mut out = Vec::with_capacity(args.len());
+                for arg in args {
+                    out.push(self.eval_ode_expr(arg, dep, indep)?);
+                }
+                Ok(Expr::Call(name.clone(), out))
+            }
+            _ => Ok(e.clone()),
+        }
+    }
+
     fn eval_call(&mut self, name: &str, args: &[Expr]) -> Result<Expr, String> {
         let lname = name.to_ascii_lowercase();
         match lname.as_str() {
@@ -514,12 +574,64 @@ impl Engine {
                 if args.len() != 2 {
                     return Err(format!("solve: expected 2 arguments, got {}", args.len()));
                 }
-                let expr = self.eval_expr(&args[0])?;
-                let var = match &args[1] {
-                    Expr::Sym(s) => s.clone(),
-                    _ => return Err("solve: second argument must be a variable".to_string()),
+                let evaluated = self.eval_expr(&args[0])?;
+                let equations = match evaluated {
+                    Expr::List(items) if !items.is_empty() => items,
+                    Expr::List(_) => return Err("solve: equation list is empty".to_string()),
+                    other => vec![other],
                 };
-                solve(&expr, &var)
+                let vars = match &args[1] {
+                    Expr::Sym(s) => vec![s.clone()],
+                    Expr::List(items) if !items.is_empty() => {
+                        let mut out = Vec::with_capacity(items.len());
+                        for item in items {
+                            match item {
+                                Expr::Sym(s) => out.push(s.clone()),
+                                _ => {
+                                    return Err(
+                                        "solve: variable list must contain symbols".to_string()
+                                    );
+                                }
+                            }
+                        }
+                        out
+                    }
+                    Expr::List(_) => return Err("solve: variable list is empty".to_string()),
+                    _ => return Err("solve: second argument must be a variable or list of variables".to_string()),
+                };
+                if equations.len() == 1 && vars.len() == 1 {
+                    solve(&equations[0], &vars[0])
+                } else {
+                    solve_system(&equations, &vars)
+                }
+            }
+            "ode2" | "dsolve" | "odesolve" => {
+                if args.len() != 3 {
+                    return Err(format!(
+                        "ode2: expected 3 arguments (equation, y, x), got {}",
+                        args.len()
+                    ));
+                }
+                let indep = match &args[2] {
+                    Expr::Sym(s) => s.clone(),
+                    _ => return Err("ode2: third argument must be the independent variable".to_string()),
+                };
+                let dep = match &args[1] {
+                    Expr::Sym(s) => s.clone(),
+                    Expr::Call(name, fargs)
+                        if fargs.len() == 1
+                            && matches!(&fargs[0], Expr::Sym(s) if s == &indep) =>
+                    {
+                        name.clone()
+                    }
+                    _ => {
+                        return Err(
+                            "ode2: second argument must be the dependent variable".to_string()
+                        );
+                    }
+                };
+                let equation = self.eval_ode_expr(&args[0], &dep, &indep)?;
+                crate::ode::solve_ode(&equation, &dep, &indep)
             }
             "subst" => {
                 if args.len() == 2 {
@@ -1515,6 +1627,30 @@ impl Engine {
                 Ok(simplify_call(name, values))
             }
         }
+    }
+}
+
+fn ode_contains_marker(e: &Expr, dep: &str) -> bool {
+    match e {
+        Expr::Sym(name) => name == dep,
+        Expr::Call(name, args) => {
+            name.eq_ignore_ascii_case("diff")
+                || name == dep
+                || args.iter().any(|arg| ode_contains_marker(arg, dep))
+        }
+        Expr::Add(items) | Expr::Mul(items) => {
+            items.iter().any(|item| ode_contains_marker(item, dep))
+        }
+        Expr::Pow(a, b) | Expr::Dot(a, b) => {
+            ode_contains_marker(a, dep) || ode_contains_marker(b, dep)
+        }
+        Expr::List(items) => items.iter().any(|item| ode_contains_marker(item, dep)),
+        Expr::Matrix(rows) => rows
+            .iter()
+            .any(|row| row.iter().any(|cell| ode_contains_marker(cell, dep))),
+        Expr::Eq(a, b) => ode_contains_marker(a, dep) || ode_contains_marker(b, dep),
+        Expr::Assign(_, rhs) | Expr::FuncDef(_, _, rhs) => ode_contains_marker(rhs, dep),
+        _ => false,
     }
 }
 

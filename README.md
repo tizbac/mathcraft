@@ -5,7 +5,7 @@ A standalone, local-first symbolic notebook written in Rust. It combines:
 - **`crates/cas`** — a dependency-free Rust computer-algebra engine. It parses Maxima-style
   syntax and supports exact rational arithmetic, symbolic simplification, expansion, factoring,
   differentiation, integration (including polynomial integration by parts), finite limits and
-  Taylor polynomials, solving linear/quadratic/cubic-with-rational-roots equations, matrices
+  Taylor polynomials, solving single equations and systems (linear and simple nonlinear), first-order linear/separable ODEs and second-order constant-coefficient ODEs (`ode2`), matrices
   (including `A . B` multiplication and `invert`), lists, finite sums/products, `makelist`,
   user-defined functions (`f(x) := ...`), assignments and substitutions, plus plain-text and
   LaTeX output.
@@ -109,7 +109,7 @@ cargo test -p mathcraft-cas                     # unit tests
 cargo test -p mathcraft-cas --test e2e_maxima   # compatibility against installed maxima
 ```
 
-`e2e_maxima.rs` runs 100 cases through both MathCraft and
+`e2e_maxima.rs` runs 111 cases through both MathCraft and
 `maxima --very-quiet --no-init`, then asks Maxima itself whether the two results are equivalent
 (`is(equal(...))`, with a `ratsimp(trigsimp(mc - mx)) = 0` fallback for scalar expressions).
 List results of equations are compared as sets because Maxima's root order can vary. If
@@ -134,6 +134,7 @@ interfaces/mathcraft/
     src/calculus.rs     differentiation, integration, solving, factoring
     src/algebra.rs      rational combination, trig rewriting, limits, Taylor series
     src/format.rs       plain-text and LaTeX writers
+    src/ode.rs          differential equation solver (ode2)
     src/plot.rs         plot sampling, contours, 3D meshes and implicit isosurfaces
     src/session.rs      evaluation session, variables, functions, matrix/list commands
     tests/e2e_maxima.rs end-to-end comparison against the maxima binary
