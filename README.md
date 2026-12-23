@@ -5,8 +5,11 @@ A standalone, local-first symbolic notebook written in Rust. It combines:
 - **`crates/cas`** — a dependency-free Rust computer-algebra engine. It parses Maxima-style
   syntax and supports exact rational arithmetic, symbolic simplification, expansion, factoring,
   differentiation, integration (including polynomial integration by parts), finite limits and
-  Taylor polynomials, solving single equations and systems (linear and simple nonlinear), first-order linear/separable ODEs and second-order constant-coefficient ODEs (`ode2`), matrices
-  (including `A . B` multiplication and `invert`), lists, finite sums/products, `makelist`,
+  Taylor polynomials, solving single equations and systems (including nonlinear two-variable
+  systems via resultants), numeric root finding (`nsolve`, `find_root`), first-order
+  linear/separable ODEs and second-order constant-coefficient ODEs (`ode2`), matrices
+  (including `A . B` multiplication, `invert`, `trace`, `rank`, `charpoly`, `eigenvalues`),
+  Laplace and inverse Laplace transforms (`laplace`, `ilaplace`), lists, finite sums/products, `makelist`,
   user-defined functions (`f(x) := ...`), assignments and substitutions, plus plain-text and
   LaTeX output.
 - **`crates/app`** — the desktop notebook UI, called **MathCraft**, built with
@@ -109,7 +112,7 @@ cargo test -p mathcraft-cas                     # unit tests
 cargo test -p mathcraft-cas --test e2e_maxima   # compatibility against installed maxima
 ```
 
-`e2e_maxima.rs` runs 111 cases through both MathCraft and
+`e2e_maxima.rs` runs 125 cases through both MathCraft and
 `maxima --very-quiet --no-init`, then asks Maxima itself whether the two results are equivalent
 (`is(equal(...))`, with a `ratsimp(trigsimp(mc - mx)) = 0` fallback for scalar expressions).
 List results of equations are compared as sets because Maxima's root order can vary. If
@@ -134,9 +137,12 @@ interfaces/mathcraft/
     src/calculus.rs     differentiation, integration, solving, factoring
     src/algebra.rs      rational combination, trig rewriting, limits, Taylor series
     src/format.rs       plain-text and LaTeX writers
+    src/numeric.rs      numerical root finding (nsolve, find_root)
     src/ode.rs          differential equation solver (ode2)
     src/plot.rs         plot sampling, contours, 3D meshes and implicit isosurfaces
+    src/polysys.rs      resultant-based nonlinear polynomial system solver
     src/session.rs      evaluation session, variables, functions, matrix/list commands
+    src/transforms.rs   Laplace and inverse Laplace transforms
     tests/e2e_maxima.rs end-to-end comparison against the maxima binary
   crates/app/           desktop notebook UI and math typesetter (shared library + native binary)
     src/lib.rs          shared app modules

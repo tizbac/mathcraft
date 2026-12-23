@@ -134,8 +134,8 @@ pub const SECTIONS: &[HelpSection] = &[
             ),
             entry!(
                 "factor(expr)",
-                "Factor polynomials over the rationals where possible.",
-                "factor(x^3 - 6*x^2 + 11*x - 6);"
+                "Factor univariate polynomials over the rationals, including repeated rational roots, and factor multivariate differences of squares.",
+                "factor(x^3 - 6*x^2 + 11*x - 6); factor(4*x^2 - 9*y^2);"
             ),
             entry!(
                 "simplify(expr)",
@@ -194,9 +194,9 @@ pub const SECTIONS: &[HelpSection] = &[
         summary: "Differentiation, integration, limits, Taylor series and polynomial solving.",
         entries: &[
             entry!(
-                "diff(expr, var)   /   diff(expr, var, n)",
-                "First or n-th derivative with respect to a variable (n from 0 to 16).",
-                "diff(sin(x)*x, x); diff(x^4, x, 2);"
+                "diff(expr, var)   /   diff(expr, var, n)   /   diff(expr, x, y, ...)",
+                "First or n-th derivative (n from 0 to 16), including mixed partial derivatives by listing several variables or variable/order pairs.",
+                "diff(sin(x)*x, x); diff(x^4, x, 2); diff(x^2*y^3, x, y);"
             ),
             entry!(
                 "integrate(expr, var)   /   integrate(expr, var, a, b)",
@@ -215,8 +215,13 @@ pub const SECTIONS: &[HelpSection] = &[
             ),
             entry!(
                 "solve(eq, var)   /   solve([eq1, eq2, ...], [x, y, ...])",
-                "Solve a single polynomial equation or a system of equations. Systems eliminate unknowns using linear equations with coefficients free of the unknowns, then solve the remaining polynomial equations. A single equation returns a list of equations; a system returns a list of solution lists.",
-                "solve(x^2 - 5*x + 6 = 0, x); solve([x+y=3, x*y=2], [x,y]);"
+                "Solve a single polynomial equation or a system of equations. Linear systems eliminate variables directly; nonlinear two-variable polynomial systems use exact resultants and verify every root. A single equation returns a list of equations; a system returns a list of solution lists.",
+                "solve(x^2 - 5*x + 6 = 0, x); solve([x^2+y^2=25, x*y=12], [x,y]);"
+            ),
+            entry!(
+                "nsolve(eq, var, guess)   /   find_root(eq, var, a, b)",
+                "Numerically solve an equation with Newton iteration from a start guess or bisection on a bracketing interval. `nsolve` returns a list of equations; `find_root` returns a floating-point number.",
+                "nsolve(cos(x)-x, x, 1); find_root(x^2-2, x, 1, 2);"
             ),
         ],
     },
@@ -305,6 +310,32 @@ pub const SECTIONS: &[HelpSection] = &[
                 "vector / list products",
                 "`.` also computes a dot product for two equal-length lists, and multiplies a matrix with a list vector.",
                 "[1, 2, 3] . [4, 5, 6];"
+            ),
+            entry!(
+                "trace(M)   /   rank(M) / matrix_rank(M)   /   ident(n) / identity(n)",
+                "Matrix trace, exact rank via row reduction, and the n-by-n identity matrix (1 to 16).",
+                "trace(matrix([1,2],[3,4])); rank(matrix([1,2],[2,4])); ident(3);"
+            ),
+            entry!(
+                "charpoly(M, lambda)   /   eigenvalues(M) / eigvals(M)",
+                "Characteristic polynomial det(M - lambda*I) and its roots as a list of eigenvalues.",
+                "charpoly(matrix([1,2],[3,4]), lambda); eigenvalues(matrix([1,2],[3,4]));"
+            ),
+        ],
+    },
+    HelpSection {
+        title: "Laplace transforms",
+        summary: "Symbolic Laplace transforms for common functions and basic inverse transforms.",
+        entries: &[
+            entry!(
+                "laplace(expr, t, s)",
+                "Compute the Laplace transform of sums, constants, powers `t^n`, exponentials `exp(a*t+b)`, `sin`/`cos`/`sinh`/`cosh` of `a*t`, and products `t^n*exp(a*t+b)`.",
+                "laplace(t^2, t, s); laplace(3*t^2 + 2*cos(4*t), t, s);"
+            ),
+            entry!(
+                "ilaplace(expr, s, t)",
+                "Compute inverse Laplace transforms for sums of `1/(a*s+b)^n`, `s/(s^2+A)` and `1/(s^2+A)` terms, including exponential, sine/cosine and hyperbolic forms.",
+                "ilaplace(1/(s^2+4), s, t); ilaplace(s/(s+1), s, t);"
             ),
         ],
     },
@@ -559,6 +590,9 @@ mod tests {
             "isosurface", "parametric_plot3d", "sin(", "cos(", "tan(", "sinh(",
             "cosh(", "tanh(", "exp(", "log(", "sqrt(", "abs(", "floor(", "ceiling",
             "ceil(", "round(", "ode2(", "dsolve(", "odesolve(", "solve([",
+            "nsolve(", "find_root(", "trace(", "rank(", "charpoly(",
+            "eigenvalues(", "eigvals(", "laplace(", "ilaplace(", "ident(",
+            "identity(",
         ] {
             assert!(all.contains(needle), "help is missing {needle}");
         }

@@ -512,33 +512,50 @@ impl Engine {
         let lname = name.to_ascii_lowercase();
         match lname.as_str() {
             "diff" => {
-                if args.len() != 2 && args.len() != 3 {
-                    return Err(format!(
-                        "diff: expected 2 or 3 arguments, got {}",
-                        args.len()
-                    ));
+                if args.len() < 2 {
+                    return Err(format!("diff: expected at least 2 arguments, got {}", args.len()));
                 }
                 let mut result = self.eval_expr(&args[0])?;
-                let var = match &args[1] {
-                    Expr::Sym(s) => s.clone(),
-                    _ => return Err("diff: second argument must be a variable".to_string()),
-                };
-                let times = if args.len() == 3 {
-                    let n = self.eval_expr(&args[2])?;
-                    match n.as_int() {
-                        Some(k) if k >= 0 && k <= 16 => k,
-                        _ => {
+                let mut index = 1usize;
+                while index < args.len() {
+                    let var = match &args[index] {
+                        Expr::Sym(s) => s.clone(),
+                        _ => return Err("diff: expected a variable".to_string()),
+                    };
+                    index += 1;
+                    let mut times = 1i128;
+                    if index < args.len() {
+                        let value = self.eval_expr(&args[index])?;
+                        if let Some(order) = value.as_int() {
+                            if !(0..=16).contains(&order) {
+                                return Err(
+                                    "diff: derivative order must be a small non-negative integer"
+                                        .to_string(),
+                                );
+                            }
+                            times = order;
+                            index += 1;
+                        } else if matches!(&args[index], Expr::Sym(_)) {
+                            // A following variable starts another partial derivative.
+                        } else if let Some(order) = value.as_float() {
+                            if order < 0.0 || order > 16.0 || order.fract() != 0.0 {
+                                return Err(
+                                    "diff: derivative order must be a small non-negative integer"
+                                        .to_string(),
+                                );
+                            }
+                            times = order as i128;
+                            index += 1;
+                        } else {
                             return Err(
                                 "diff: derivative order must be a small non-negative integer"
                                     .to_string(),
                             );
                         }
                     }
-                } else {
-                    1
-                };
-                for _ in 0..times {
-                    result = differentiate(&result, &var)?;
+                    for _ in 0..times {
+                        result = differentiate(&result, &var)?;
+                    }
                 }
                 Ok(result)
             }
@@ -604,6 +621,157 @@ impl Engine {
                 } else {
                     solve_system(&equations, &vars)
                 }
+            }
+            "nsolve" => {
+                if args.len() != 3 && args.len() != 4 {
+                    return Err(format!(
+                        "nsolve: expected (equation, variable, guess) or (equation, variable, a, b), got {} arguments",
+                        args.len()
+                    ));
+                }
+                let equation = self.eval_expr(&args[0])?;
+                let field = match equation {
+                    Expr::Eq(lhs, rhs) => simplify_add(vec![
+                        *lhs,
+                        simplify_mul(vec![num(-1), *rhs]),
+                    ]),
+                    other => other,
+                };
+                let var = match &args[1] {
+                    Expr::Sym(s) => s.clone(),
+                    _ => return Err("nsolve: second argument must be a variable".to_string()),
+                };
+                let value = if args.len() == 3 {
+                    let guess = self.numeric_bound(&args[2])?;
+                    crate::numeric::newton(&field, &var, guess)?
+                } else {
+                    let a = self.numeric_bound(&args[2])?;
+                    let b = self.numeric_bound(&args[3])?;
+                    crate::numeric::bisection(&field, &var, a, b)?
+                };
+                Ok(Expr::List(vec![eq(sym(&var), crate::numeric::numeric_number(value))]))
+            }
+            "find_root" | "findroot" => {
+                if args.len() != 4 {
+                    return Err(format!(
+                        "find_root: expected (equation, variable, a, b), got {} arguments",
+                        args.len()
+                    ));
+                }
+                let equation = self.eval_expr(&args[0])?;
+                let field = match equation {
+                    Expr::Eq(lhs, rhs) => simplify_add(vec![
+                        *lhs,
+                        simplify_mul(vec![num(-1), *rhs]),
+                    ]),
+                    other => other,
+                };
+                let var = match &args[1] {
+                    Expr::Sym(s) => s.clone(),
+                    _ => return Err("find_root: second argument must be a variable".to_string()),
+                };
+                let a = self.numeric_bound(&args[2])?;
+                let b = self.numeric_bound(&args[3])?;
+                let value = crate::numeric::bisection(&field, &var, a, b)?;
+                Ok(crate::numeric::numeric_number(value))
+            }
+            "trace" => {
+                let value = self.eval_expr(&one_arg(&lname, args)?)?;
+                match value {
+                    Expr::Matrix(rows) => {
+                        if rows.is_empty() || rows.iter().any(|r| r.len() != rows.len()) {
+                            return Err("trace: argument must be a square matrix".to_string());
+                        }
+                        let mut terms = Vec::new();
+                        for (i, row) in rows.iter().enumerate() {
+                            terms.push(row[i].clone());
+                        }
+                        Ok(simplify_add(terms))
+                    }
+                    _ => Err("trace: argument must be a matrix".to_string()),
+                }
+            }
+            "rank" | "matrix_rank" => {
+                let value = self.eval_expr(&one_arg(&lname, args)?)?;
+                match value {
+                    Expr::Matrix(rows) => Ok(num(matrix_rank(&rows)?)),
+                    _ => Err("rank: argument must be a matrix".to_string()),
+                }
+            }
+            "ident" | "identity" => {
+                let value = self.eval_expr(&one_arg(&lname, args)?)?;
+                let n = value
+                    .as_int()
+                    .ok_or_else(|| "ident: size must be an integer".to_string())?;
+                if !(1..=16).contains(&n) {
+                    return Err("ident: size must be between 1 and 16".to_string());
+                }
+                Ok(Expr::Matrix(identity_rows(n as usize)))
+            }
+            "charpoly" => {
+                if args.len() != 2 {
+                    return Err(format!("charpoly: expected 2 arguments, got {}", args.len()));
+                }
+                let matrix = self.eval_expr(&args[0])?;
+                let var = match &args[1] {
+                    Expr::Sym(s) => s.clone(),
+                    _ => return Err("charpoly: second argument must be a variable".to_string()),
+                };
+                match matrix {
+                    Expr::Matrix(rows) => Ok(matrix_charpoly(&rows, &var)?),
+                    _ => Err("charpoly: first argument must be a matrix".to_string()),
+                }
+            }
+            "eigenvalues" | "eigvals" => {
+                let value = self.eval_expr(&one_arg(&lname, args)?)?;
+                match value {
+                    Expr::Matrix(rows) => {
+                        let poly = matrix_charpoly(&rows, "__mc_lambda")?;
+                        let solved = solve(&poly, "__mc_lambda")?;
+                        let roots: Vec<Expr> = match solved {
+                            Expr::List(items) => items
+                                .into_iter()
+                                .map(|item| match item {
+                                    Expr::Eq(_, rhs) => simplify(&rhs),
+                                    other => simplify(&other),
+                                })
+                                .collect(),
+                            other => vec![simplify(&other)],
+                        };
+                        Ok(Expr::List(roots))
+                    }
+                    _ => Err("eigenvalues: argument must be a matrix".to_string()),
+                }
+            }
+            "laplace" => {
+                if args.len() != 3 {
+                    return Err(format!("laplace: expected 3 arguments, got {}", args.len()));
+                }
+                let expr = self.eval_expr(&args[0])?;
+                let t = match &args[1] {
+                    Expr::Sym(s) => s.clone(),
+                    _ => return Err("laplace: second argument must be a variable".to_string()),
+                };
+                let s = match &args[2] {
+                    Expr::Sym(s) => s.clone(),
+                    _ => return Err("laplace: third argument must be a variable".to_string()),
+                };
+                crate::transforms::laplace(&expr, &t, &s)
+            }
+            "ilaplace" => {
+                if args.len() != 3 {
+                    return Err(format!("ilaplace: expected 3 arguments, got {}", args.len()));
+                }
+                let expr = self.eval_expr(&args[0])?;
+                let s = match &args[1] {
+                    Expr::Sym(s) => s.clone(),
+                    _ => return Err("ilaplace: second argument must be a variable".to_string()),
+                };
+                let t = match &args[2] {
+                    Expr::Sym(s) => s.clone(),
+                    _ => return Err("ilaplace: third argument must be a variable".to_string()),
+                };
+                crate::transforms::ilaplace(&expr, &s, &t)
             }
             "ode2" | "dsolve" | "odesolve" => {
                 if args.len() != 3 {
@@ -1775,6 +1943,64 @@ fn identity_rows(n: usize) -> Vec<Vec<Expr>> {
         rows.push(row);
     }
     rows
+}
+
+fn matrix_rank(rows: &[Vec<Expr>]) -> Result<i128, String> {
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    let cols = rows[0].len();
+    if rows.iter().any(|row| row.len() != cols) {
+        return Err("rank: matrix must be rectangular".to_string());
+    }
+    let mut a = rows.to_vec();
+    let mut rank = 0i128;
+    let mut pivot_row = 0usize;
+    for col in 0..cols {
+        if pivot_row >= a.len() {
+            break;
+        }
+        let Some(found) = (pivot_row..a.len()).find(|&r| !a[r][col].is_zero()) else {
+            continue;
+        };
+        a.swap(pivot_row, found);
+        let pivot = a[pivot_row][col].clone();
+        for r in (pivot_row + 1)..a.len() {
+            if a[r][col].is_zero() {
+                continue;
+            }
+            let factor = simplify_mul(vec![
+                a[r][col].clone(),
+                simplify_pow(pivot.clone(), num(-1)),
+            ]);
+            for c in col..cols {
+                let subtract = simplify_mul(vec![factor.clone(), a[pivot_row][c].clone()]);
+                a[r][c] = simplify_add(vec![
+                    a[r][c].clone(),
+                    simplify_mul(vec![num(-1), subtract]),
+                ]);
+            }
+        }
+        rank += 1;
+        pivot_row += 1;
+    }
+    Ok(rank)
+}
+
+fn matrix_charpoly(rows: &[Vec<Expr>], var: &str) -> Result<Expr, String> {
+    let n = rows.len();
+    if n == 0 || rows.iter().any(|row| row.len() != n) {
+        return Err("charpoly: expected a square matrix".to_string());
+    }
+    let lambda = sym(var);
+    let mut shifted = rows.to_vec();
+    for (i, row) in shifted.iter_mut().enumerate() {
+        row[i] = simplify_add(vec![
+            row[i].clone(),
+            simplify_mul(vec![num(-1), lambda.clone()]),
+        ]);
+    }
+    matrix_determinant(&shifted)
 }
 
 fn matrix_determinant(rows: &[Vec<Expr>]) -> Result<Expr, String> {

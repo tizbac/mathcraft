@@ -569,6 +569,44 @@ pub fn simplify_pow(base: Expr, exp: Expr) -> Expr {
         }
     }
 
+    // Pull square numeric factors and signs out of square roots of products.
+    if exp.as_rational() == Some((1, 2)) {
+        if let Expr::Mul(items) = &base {
+            let mut numeric = (1i128, 1i128);
+            let mut symbolic = Vec::new();
+            for item in items {
+                if let Expr::Num(n, d) = item {
+                    numeric = crate::ast::norm_rat(numeric.0 * n, numeric.1 * d);
+                } else {
+                    symbolic.push(item.clone());
+                }
+            }
+            if !symbolic.is_empty() && (numeric.0 != 1 || numeric.1 != 1) {
+                let (xn, xd) = numeric;
+                let (on, inn) = extract_square(xn.unsigned_abs());
+                let (od, ind) = extract_square(xd.unsigned_abs());
+                let outside = crate::ast::norm_rat(on as i128, od as i128);
+                let inside_abs = crate::ast::norm_rat(inn as i128, ind as i128);
+                let negative = xn < 0;
+                if (!negative && outside != (1, 1))
+                    || (negative && inside_abs == (1, 1))
+                {
+                    let rest = simplify_mul(symbolic);
+                    let inside = if negative {
+                        simplify(&expand(&make_neg(rest)))
+                    } else {
+                        rest
+                    };
+                    let root = simplify_pow(inside, rat(1, 2));
+                    let original = pow(base.clone(), exp.clone());
+                    if !root.is_zero() && root != original {
+                        return simplify_mul(vec![rat(outside.0, outside.1), root]);
+                    }
+                }
+            }
+        }
+    }
+
     pow(base, exp)
 }
 

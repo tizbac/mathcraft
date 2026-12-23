@@ -19,8 +19,11 @@ pub mod calculus;
 pub mod format;
 pub mod parser;
 pub mod ode;
+pub mod numeric;
 pub mod plot;
+pub mod polysys;
 pub mod session;
+pub mod transforms;
 pub mod simplify;
 
 pub use session::{Engine, EvalOutput, EvalResponse};

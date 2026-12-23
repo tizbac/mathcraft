@@ -595,6 +595,10 @@ fn solve_system_rec(
         return Ok(out);
     }
 
+    if vars.len() == 2 {
+        return crate::polysys::solve_two_variable_system(&fields, &vars[0], &vars[1]);
+    }
+
     Err(
         "solve: system needs a linear equation with coefficients free of the unknowns to eliminate a variable"
             .to_string(),
@@ -840,11 +844,71 @@ fn poly_to_expr(coeffs: &[(i128, i128)], var: &str) -> Expr {
     }
 }
 
+fn integer_sqrt(n: u128) -> Option<u128> {
+    if n == 0 {
+        return Some(0);
+    }
+    let mut x = (n as f64).sqrt() as u128;
+    while x > 0 && x.saturating_mul(x) > n {
+        x -= 1;
+    }
+    while (x + 1).saturating_mul(x + 1) <= n {
+        x += 1;
+    }
+    if x.saturating_mul(x) == n { Some(x) } else { None }
+}
+
+fn square_root_expr(e: &Expr) -> Option<Expr> {
+    match e {
+        Expr::Num(n, d) if *n >= 0 && *d > 0 => {
+            let sn = integer_sqrt(*n as u128)?;
+            let sd = integer_sqrt(*d as u128)?;
+            Some(Expr::Num(sn as i128, sd as i128))
+        }
+        Expr::Pow(base, exponent) => {
+            let n = exponent.as_int()?;
+            if n % 2 != 0 || n < 0 {
+                return None;
+            }
+            Some(simplify_pow((**base).clone(), num(n / 2)))
+        }
+        Expr::Mul(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(square_root_expr(item)?);
+            }
+            Some(simplify_mul(out))
+        }
+        _ => None,
+    }
+}
+
+fn factor_multivariate(e: &Expr) -> Option<Expr> {
+    let terms: Vec<&Expr> = match e {
+        Expr::Add(items) if items.len() == 2 => items.iter().collect(),
+        _ => return None,
+    };
+    let (neg0, pos0) = crate::ast::split_sign(terms[0]);
+    let (neg1, pos1) = crate::ast::split_sign(terms[1]);
+    if neg0 == neg1 {
+        return None;
+    }
+    let (positive, negative) = if neg0 { (&pos1, &pos0) } else { (&pos0, &pos1) };
+    let a = square_root_expr(positive)?;
+    let b = square_root_expr(negative)?;
+    let left = simplify_add(vec![a.clone(), simplify_mul(vec![num(-1), b.clone()])]);
+    let right = simplify_add(vec![a, b]);
+    Some(simplify_mul(vec![left, right]))
+}
+
 pub fn factor(e: &Expr) -> Result<Expr, String> {
     let expanded = expand(e);
     let mut symbols: Vec<String> = Vec::new();
     collect_symbols(&expanded, &mut symbols);
     if symbols.len() != 1 {
+        if let Some(factored) = factor_multivariate(&expanded) {
+            return Ok(factored);
+        }
         return Ok(expanded);
     }
     let var = &symbols[0];

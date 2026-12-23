@@ -546,6 +546,77 @@ fn cases() -> Vec<Case> {
             setup: "",
             input: "solve([x+y+z=6,x-y=2,y+z=5],[x,y,z])",
         },
+        Case {
+            name: "solve nonlinear two-variable system",
+            setup: "",
+            input: "solve([x^2+y^2=25,x*y=12],[x,y])",
+        },
+        Case {
+            name: "solve nonlinear repeated resultant",
+            setup: "",
+            input: "solve([x^2+y^2=10,x^2-y^2=2],[x,y])",
+        },
+        Case {
+            name: "solve nonlinear curve intersection",
+            setup: "",
+            input: "solve([x^2+y^2=4,y=x^2-2],[x,y])",
+        },
+        Case {
+            name: "solve polynomial with symbolic parameter",
+            setup: "",
+            input: "solve(x^2+y^2=4,y)",
+        },
+        // Linear algebra and transforms
+        Case {
+            name: "rank of singular matrix",
+            setup: "",
+            input: "rank(matrix([1,2,3],[2,4,6],[0,1,1]))",
+        },
+        Case {
+            name: "identity matrix",
+            setup: "",
+            input: "ident(4)",
+        },
+        Case {
+            name: "characteristic polynomial",
+            setup: "",
+            input: "charpoly(matrix([1,2],[3,4]),lambda)",
+        },
+        Case {
+            name: "laplace polynomial",
+            setup: "",
+            input: "laplace(t^2,t,s)",
+        },
+        Case {
+            name: "laplace trig",
+            setup: "",
+            input: "laplace(sin(2*t),t,s)",
+        },
+        Case {
+            name: "laplace linear combination",
+            setup: "",
+            input: "laplace(3*t^2+2*cos(4*t),t,s)",
+        },
+        Case {
+            name: "laplace exponential",
+            setup: "",
+            input: "laplace(exp(-t),t,s)",
+        },
+        Case {
+            name: "iterated partial derivative",
+            setup: "",
+            input: "diff(diff(x^2*y^3,x),y)",
+        },
+        Case {
+            name: "factor difference of squares",
+            setup: "",
+            input: "factor(x^2-y^2)",
+        },
+        Case {
+            name: "factor scaled difference of squares",
+            setup: "",
+            input: "factor(4*x^2-9*y^2)",
+        },
         // Differential equations
         Case {
             name: "ode2 first-order linear homogeneous",
@@ -641,7 +712,7 @@ fn marked(stdout: &str, marker: &str) -> Option<String> {
 }
 
 fn maxima_value(setup: &str, input: &str) -> Result<String, String> {
-    let mut script = String::from("display2d:false$\n");
+    let mut script = String::from("display2d:false$\nlinel:100000$\n");
     if !setup.is_empty() {
         script.push_str(setup);
         if !setup.trim_end().ends_with('$') && !setup.trim_end().ends_with(';') {
@@ -658,7 +729,7 @@ fn maxima_value(setup: &str, input: &str) -> Result<String, String> {
 }
 
 fn maxima_verdict(setup: &str, mathcraft: &str, maxima: &str) -> Result<String, String> {
-    let mut script = String::from("display2d:false$\n");
+    let mut script = String::from("display2d:false$\nlinel:100000$\n");
     if !setup.is_empty() {
         script.push_str(setup);
         if !setup.trim_end().ends_with('$') && !setup.trim_end().ends_with(';') {
@@ -703,6 +774,23 @@ fn maxima_supports_trigsimp() -> bool {
         .ok()
         .and_then(|stdout| marked(&stdout, "__MATHCRAFT_TRIGSIMP__"))
         .is_some_and(|value| value == "1")
+}
+
+#[test]
+fn find_root_against_maxima() {
+    if !maxima_available() {
+        eprintln!("SKIPPED: maxima executable not found");
+        return;
+    }
+    let input = "find_root(x^2-2,x,1,2)";
+    let mc = mathcraft_value("", input).expect("mathcraft find_root");
+    let mx = maxima_value("", input).expect("maxima find_root");
+    let mc_value: f64 = mc.trim().parse().expect("numeric mathcraft result");
+    let mx_value: f64 = mx.trim().parse().expect("numeric maxima result");
+    assert!(
+        (mc_value - mx_value).abs() < 1e-10,
+        "find_root mismatch: mathcraft={mc_value} maxima={mx_value}"
+    );
 }
 
 fn normalize_equation_list(text: &str) -> String {
