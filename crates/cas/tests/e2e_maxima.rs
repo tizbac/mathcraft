@@ -625,42 +625,42 @@ fn cases() -> Vec<Case> {
         // Differential equations
         Case {
             name: "ode2 first-order linear homogeneous",
-            setup: "",
+            setup: "MAXIMA:load(ode2)$",
             input: "ode2('diff(y,x)=x*y,y,x)",
         },
         Case {
             name: "ode2 first-order linear inhomogeneous",
-            setup: "",
+            setup: "MAXIMA:load(ode2)$",
             input: "ode2('diff(y,x)+2*y=exp(x),y,x)",
         },
         Case {
             name: "ode2 first-order pure integration",
-            setup: "",
+            setup: "MAXIMA:load(ode2)$",
             input: "ode2('diff(y,x)=x^2,y,x)",
         },
         Case {
             name: "ode2 separable implicit",
-            setup: "",
+            setup: "MAXIMA:load(ode2)$",
             input: "ode2('diff(y,x)=y^2,y,x)",
         },
         Case {
             name: "ode2 second-order distinct roots",
-            setup: "",
+            setup: "MAXIMA:load(ode2)$",
             input: "ode2('diff(y,x,2)-3*'diff(y,x)+2*y=0,y,x)",
         },
         Case {
             name: "ode2 second-order repeated root",
-            setup: "",
+            setup: "MAXIMA:load(ode2)$",
             input: "ode2('diff(y,x,2)-2*'diff(y,x)+y=0,y,x)",
         },
         Case {
             name: "ode2 second-order trigonometric",
-            setup: "",
+            setup: "MAXIMA:load(ode2)$",
             input: "ode2('diff(y,x,2)+y=0,y,x)",
         },
         Case {
             name: "ode2 second-order direct integration",
-            setup: "",
+            setup: "MAXIMA:load(ode2)$",
             input: "ode2('diff(y,x,2)=2*x,y,x)",
         },
     ]
