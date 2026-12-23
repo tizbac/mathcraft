@@ -462,6 +462,7 @@ pub fn welcome_notebook() -> Notebook {
 A local-first symbolic notebook. Results are typeset live, and notebooks are saved automatically.\n\n\
 - Edit or add cells and press **Ctrl+Enter** to evaluate.\n\
 - Use the sidebar to create, switch, import and export notebooks.\n\
+- Open **Help & commands** for the complete command reference, export a notebook to PDF or Markdown, or copy it as LaTeX source.\n\
 - Try `diff`, `integrate`, `limit`, `taylor`, `solve`, `factor`, `expand`, `float`, matrices and variables.\n\
 - Formulas in Markdown cells can be written inline as $x^2 + \\sin(x)$ or as a display block starting with `$$`.",
     ));

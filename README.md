@@ -18,6 +18,9 @@ A standalone, local-first symbolic notebook written in Rust. It combines:
 - **Notebooks** — create, rename, delete, import/export `.mthc` JSON files, and auto-save a local
   notebook library. Markdown cells support headings, lists, code, emphasis, inline `$...$`
   formulas and `$$...$$` display formulas. Input cells evaluate with **Ctrl+Enter** or **Run**.
+- **Help & export** — an embedded **Help & commands** reference lists every supported command
+  with examples and is searchable. Notebooks export to PDF (typeset formulas and vector plots),
+  export as Markdown, or copy as a standalone LaTeX document.
 
 ## Build and run
 
@@ -71,6 +74,34 @@ GitHub Actions workflows live in `.github/workflows/`:
   and builds Linux packages on every push/PR.
 - `release.yml` — builds the same artifacts on `v*` tags and attaches them to the GitHub release.
 
+## Plotting
+
+Plot commands return interactive notebook outputs; multiple functions/surfaces can be plotted together:
+
+```maxima
+plot2d([sin(x), cos(x), x/4], [x, -6, 6]);                                /* explicit functions */
+parametric_plot([cos(t), sin(t)], [t, 0, 2*%pi]);                         /* parametric curve */
+polar_plot(1 + cos(theta), [theta, 0, 2*%pi]);                             /* polar curve */
+implicit_plot(x^2 + y^2 = 4, [x, -3, 3], [y, -3, 3]);                      /* implicit equation */
+contour_plot(x^2 - y^2, [x, -3, 3], [y, -3, 3], 7);                        /* contour levels */
+plot_solve(x^2 - 4 = 0, x, -4, 4);                                         /* curve + solution markers */
+plot3d([sin(x)*cos(y), exp(-(x^2+y^2)/4)], [x, -3, 3], [y, -3, 3]);        /* multiple surfaces */
+implicit_plot3d(x^2 + y^2 + z^2 = 4, [x, -3, 3], [y, -3, 3], [z, -3, 3]);  /* 3D implicit surface */
+parametric_plot3d([cos(t), sin(t), t/4], [t, 0, 8*%pi]);                   /* space curve */
+```
+
+2D plots support drag-to-pan, wheel zoom, hover coordinates, legends and double-click reset.
+3D plots support drag-to-rotate, wheel zoom, shaded triangle meshes, bounding boxes/axes and
+double-click reset. Plot data is saved in notebook outputs and embedded in PDF and LaTeX exports.
+
+## Help, export and clipboard
+
+- **Help & commands** in the sidebar (or **Help** in the toolbar) opens the searchable in-app
+  command reference covering syntax, algebra, calculus, lists, matrices, and 2D/3D plotting.
+- **Export PDF** writes a paginated PDF with selectable text, typeset equations and vector plots.
+- **Export Markdown** writes Markdown with fenced inputs, LaTeX display math and plot summaries.
+- **Copy LaTeX** copies a standalone LaTeX article including equations and TikZ/PGFPlots figures.
+
 ## Tests
 
 ```sh
@@ -110,12 +141,17 @@ interfaces/mathcraft/
     src/lib.rs          shared app modules
     src/main.rs         native binary entry point
     src/app.rs          craft-ui shell, sidebar, notebook workspace, toolbar (native + wasm)
+    src/help.rs         embedded searchable command reference
+    src/latex_export.rs standalone LaTeX export
+    src/markdown_export.rs Markdown export
     src/math_render.rs  native KaTeX-like formula layout and Markdown renderer
     src/notebook.rs     notebook model, local/fs and localStorage libraries, import/export
+    src/pdf_export.rs   vector PDF export with math typesetting and plots
     src/plot.rs         interactive egui 2D/3D plot renderers
     src/prefs.rs        craft-settings preferences
   crates/web/           browser shell for Trunk/WebAssembly
   assets/app-icon/      app icon (SVG and generated PNG sizes)
+  assets/fonts/         embedded DejaVu fonts for PDF export and its license
   packaging/            Linux packages and web bundle scripts
   .github/workflows/    CI and release actions
 ```

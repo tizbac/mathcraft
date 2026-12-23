@@ -120,6 +120,7 @@ enum Action {
     SetHelp(bool),
     ExportPdf,
     ExportMarkdown,
+    CopyLatex,
 }
 
 pub struct MathCraftApp {
@@ -581,6 +582,80 @@ impl MathCraftApp {
                 Action::SetHelp(show) => {
                     self.show_help = show;
                 }
+                Action::CopyLatex => {
+                    let latex = match self.active_notebook() {
+                        Some(notebook) => crate::latex_export::notebook_to_latex(notebook),
+                        None => continue,
+                    };
+                    self.ctx.copy_text(latex);
+                    self.flash = Some(Flash {
+                        kind: FlashKind::Success,
+                        message: "Copied LaTeX source to clipboard.".to_string(),
+                    });
+                }
+                Action::ExportMarkdown => {
+                    let Some(notebook) = self.active_notebook().cloned() else {
+                        continue;
+                    };
+                    let markdown = crate::markdown_export::notebook_to_markdown(&notebook);
+                    let safe_title: String = notebook
+                        .title
+                        .chars()
+                        .map(|c| {
+                            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ' ' {
+                                c
+                            } else {
+                                '_'
+                            }
+                        })
+                        .collect();
+                    let title = safe_title.trim();
+                    let filename = format!(
+                        "{}.md",
+                        if title.is_empty() { "MathCraft notebook" } else { title }
+                    );
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        let picked = rfd::FileDialog::new()
+                            .add_filter("Markdown document", &["md", "markdown"])
+                            .set_title("Export notebook as Markdown")
+                            .set_file_name(&filename)
+                            .save_file();
+                        if let Some(path) = picked {
+                            match std::fs::write(&path, markdown) {
+                                Ok(()) => {
+                                    self.flash = Some(Flash {
+                                        kind: FlashKind::Success,
+                                        message: format!("Exported Markdown to {}.", path.display()),
+                                    });
+                                }
+                                Err(error) => {
+                                    self.flash = Some(Flash {
+                                        kind: FlashKind::Error,
+                                        message: format!("could not write {}: {error}", path.display()),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        match notebook::download_bytes(&filename, "text/markdown", markdown.as_bytes()) {
+                            Ok(()) => {
+                                self.flash = Some(Flash {
+                                    kind: FlashKind::Success,
+                                    message: format!("Downloaded {filename}."),
+                                });
+                            }
+                            Err(error) => {
+                                self.flash = Some(Flash {
+                                    kind: FlashKind::Error,
+                                    message: error,
+                                });
+                            }
+                        }
+                    }
+                }
                 Action::ExportPdf => {
                     let Some(notebook) = self.active_notebook().cloned() else {
                         continue;
@@ -638,69 +713,6 @@ impl MathCraftApp {
                     #[cfg(target_arch = "wasm32")]
                     {
                         match notebook::download_bytes(&filename, "application/pdf", &bytes) {
-                            Ok(()) => {
-                                self.flash = Some(Flash {
-                                    kind: FlashKind::Success,
-                                    message: format!("Downloaded {filename}."),
-                                });
-                            }
-                            Err(error) => {
-                                self.flash = Some(Flash {
-                                    kind: FlashKind::Error,
-                                    message: error,
-                                });
-                            }
-                        }
-                    }
-                }
-                Action::ExportMarkdown => {
-                    let Some(notebook) = self.active_notebook().cloned() else {
-                        continue;
-                    };
-                    let markdown = crate::markdown_export::notebook_to_markdown(&notebook);
-                    let safe_title: String = notebook
-                        .title
-                        .chars()
-                        .map(|c| {
-                            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ' ' {
-                                c
-                            } else {
-                                '_'
-                            }
-                        })
-                        .collect();
-                    let title = safe_title.trim();
-                    let filename = format!(
-                        "{}.md",
-                        if title.is_empty() { "MathCraft notebook" } else { title }
-                    );
-                    #[cfg(not(target_arch = "wasm32"))]
-                    {
-                        let picked = rfd::FileDialog::new()
-                            .add_filter("Markdown document", &["md", "markdown"])
-                            .set_title("Export notebook as Markdown")
-                            .set_file_name(&filename)
-                            .save_file();
-                        if let Some(path) = picked {
-                            match std::fs::write(&path, markdown) {
-                                Ok(()) => {
-                                    self.flash = Some(Flash {
-                                        kind: FlashKind::Success,
-                                        message: format!("Exported Markdown to {}.", path.display()),
-                                    });
-                                }
-                                Err(error) => {
-                                    self.flash = Some(Flash {
-                                        kind: FlashKind::Error,
-                                        message: format!("could not write {}: {error}", path.display()),
-                                    });
-                                }
-                            }
-                        }
-                    }
-                    #[cfg(target_arch = "wasm32")]
-                    {
-                        match notebook::download_bytes(&filename, "text/markdown", markdown.as_bytes()) {
                             Ok(()) => {
                                 self.flash = Some(Flash {
                                     kind: FlashKind::Success,
@@ -1001,6 +1013,13 @@ impl MathCraftApp {
                 .clicked()
             {
                 actions.push(Action::ExportNotebook);
+            }
+            if Button::new("Copy LaTeX")
+                .variant(Variant::SECONDARY)
+                .show(ui)
+                .clicked()
+            {
+                actions.push(Action::CopyLatex);
             }
             if Button::new("Export PDF")
                 .variant(Variant::SECONDARY)
