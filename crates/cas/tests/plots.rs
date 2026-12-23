@@ -83,3 +83,26 @@ fn parametric_polar_and_3d_plots() {
     assert!(!sphere.meshes[0].triangles.is_empty());
     assert!(sphere.meshes[0].vertices.iter().all(|v| v.iter().all(|c| c.is_finite())));
 }
+
+#[test]
+fn sqrt_branches_reach_domain_boundaries() {
+    let mut e = Engine::new();
+    let PlotSpec::Plot2D(data) =
+        plot(&mut e, "plot2d([-sqrt(-x^2 + 0.5), sqrt(-x^2 + 0.5)], [x, -6, 6]);")
+    else {
+        panic!("expected 2d plot");
+    };
+    let bound = 0.5_f64.sqrt();
+    for curve in &data.curves {
+        let mut xs = Vec::new();
+        for segment in &curve.segments {
+            for point in segment {
+                xs.push(point[0]);
+            }
+        }
+        let min = xs.iter().cloned().fold(f64::INFINITY, f64::min);
+        let max = xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        assert!((min + bound).abs() < 1e-5, "min {min} != -{bound}");
+        assert!((max - bound).abs() < 1e-5, "max {max} != {bound}");
+    }
+}

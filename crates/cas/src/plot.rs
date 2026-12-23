@@ -92,56 +92,6 @@ pub struct PlotPoint3D {
     pub label: String,
 }
 
-fn eval(f: &Expr, var: &str, value: f64) -> Option<f64> {
-    numeric_eval_with(f, &[(var, value)])
-}
-
-fn eval2(f: &Expr, xvar: &str, x: f64, yvar: &str, y: f64) -> Option<f64> {
-    numeric_eval_with(f, &[(xvar, x), (yvar, y)])
-}
-
-fn eval3(f: &Expr, xvar: &str, x: f64, yvar: &str, y: f64, zvar: &str, z: f64) -> Option<f64> {
-    numeric_eval_with(f, &[(xvar, x), (yvar, y), (zvar, z)])
-}
-
-/// Sample y = f(x) into contiguous segments, splitting at undefined points and large jumps.
-pub fn sample_curve_2d(f: &Expr, var: &str, x_min: f64, x_max: f64) -> Vec<Vec<[f64; 2]>> {
-    if !x_min.is_finite() || !x_max.is_finite() || x_min == x_max {
-        return Vec::new();
-    }
-    let (a, b) = if x_min < x_max { (x_min, x_max) } else { (x_max, x_min) };
-    let samples = 700usize;
-    let mut segments: Vec<Vec<[f64; 2]>> = Vec::new();
-    let mut current: Vec<[f64; 2]> = Vec::new();
-    let mut prev_y: Option<f64> = None;
-    for i in 0..samples {
-        let t = i as f64 / (samples - 1) as f64;
-        let x = a + (b - a) * t;
-        match eval(f, var, x) {
-            Some(y) if y.is_finite() && y.abs() < 1e12 => {
-                if let Some(py) = prev_y {
-                    // Split obvious poles / discontinuities rather than connecting across them.
-                    if (y - py).abs() > 1e3 {
-                        finish_segment(&mut segments, &mut current);
-                    }
-                }
-                current.push(r6p2([x, y]));
-                prev_y = Some(y);
-            }
-            _ => {
-                finish_segment(&mut segments, &mut current);
-                prev_y = None;
-            }
-        }
-    }
-    finish_segment(&mut segments, &mut current);
-    segments
-}
-
-pub fn sample_scalar_2(f: &Expr, x_var: &str, x: f64, y_var: &str, y: f64) -> Option<f64> {
-    eval2(f, x_var, x, y_var, y).filter(|v| v.is_finite() && v.abs() < 1e12)
-}
-
 /// Keep six significant digits in generated geometry; enough for rendering and
 /// keeps notebook JSON small enough for browser storage.
 fn r6(v: f64) -> f64 {
@@ -160,6 +110,110 @@ fn r6p2(p: [f64; 2]) -> [f64; 2] {
 
 fn r6p3(p: [f64; 3]) -> [f64; 3] {
     [r6(p[0]), r6(p[1]), r6(p[2])]
+}
+
+pub fn sample_scalar_2(f: &Expr, x_var: &str, x: f64, y_var: &str, y: f64) -> Option<f64> {
+    eval2(f, x_var, x, y_var, y).filter(|v| v.is_finite() && v.abs() < 1e12)
+}
+
+fn eval(f: &Expr, var: &str, value: f64) -> Option<f64> {
+    numeric_eval_with(f, &[(var, value)])
+}
+
+fn eval2(f: &Expr, xvar: &str, x: f64, yvar: &str, y: f64) -> Option<f64> {
+    numeric_eval_with(f, &[(xvar, x), (yvar, y)])
+}
+
+fn eval3(f: &Expr, xvar: &str, x: f64, yvar: &str, y: f64, zvar: &str, z: f64) -> Option<f64> {
+    numeric_eval_with(f, &[(xvar, x), (yvar, y), (zvar, z)])
+}
+
+/// Sample y = f(x) into contiguous segments, splitting at undefined points and large jumps.
+pub fn sample_curve_2d(f: &Expr, var: &str, x_min: f64, x_max: f64) -> Vec<Vec<[f64; 2]>> {
+    if !x_min.is_finite() || !x_max.is_finite() || x_min == x_max {
+        return Vec::new();
+    }
+    let (a, b) = if x_min < x_max { (x_min, x_max) } else { (x_max, x_min) };
+    let samples = 900usize;
+    let mut sample_points: Vec<(f64, Option<f64>)> = Vec::with_capacity(samples);
+    for i in 0..samples {
+        let t = i as f64 / (samples - 1) as f64;
+        let x = a + (b - a) * t;
+        let y = eval(f, var, x).filter(|y| y.is_finite() && y.abs() < 1e12);
+        sample_points.push((x, y));
+    }
+
+    let refine_boundary = |valid_x: f64, invalid_x: f64| -> Option<(f64, f64)> {
+        let mut vx = valid_x;
+        let mut vy = eval(f, var, valid_x)?;
+        if !vy.is_finite() || vy.abs() >= 1e12 {
+            return None;
+        }
+        let mut ix = invalid_x;
+        for _ in 0..60 {
+            let mid = vx + (ix - vx) * 0.5;
+            if mid == vx || mid == ix {
+                break;
+            }
+            match eval(f, var, mid).filter(|y| y.is_finite() && y.abs() < 1e12) {
+                Some(y) => {
+                    vx = mid;
+                    vy = y;
+                }
+                None => ix = mid,
+            }
+        }
+        Some((vx, vy))
+    };
+
+    let mut segments: Vec<Vec<[f64; 2]>> = Vec::new();
+    let mut current: Vec<[f64; 2]> = Vec::new();
+    let mut prev_y: Option<f64> = None;
+    let mut index = 0usize;
+    while index < sample_points.len() {
+        let Some(_) = sample_points[index].1 else {
+            index += 1;
+            continue;
+        };
+        let run_start = index;
+        while index < sample_points.len() && sample_points[index].1.is_some() {
+            index += 1;
+        }
+        let run_end = index; // exclusive
+
+        // Refine the domain boundary immediately before a valid run (e.g. sqrt endpoints).
+        if run_start > 0 {
+            let invalid_x = sample_points[run_start - 1].0;
+            let valid_x = sample_points[run_start].0;
+            if let Some((bx, by)) = refine_boundary(valid_x, invalid_x) {
+                current.push(r6p2([bx, by]));
+                prev_y = Some(by);
+            }
+        }
+        for &(x, y) in &sample_points[run_start..run_end] {
+            let y = y.expect("run contains finite points");
+            if let Some(py) = prev_y {
+                if (y - py).abs() > 1e3 {
+                    finish_segment(&mut segments, &mut current);
+                }
+            }
+            current.push(r6p2([x, y]));
+            prev_y = Some(y);
+        }
+        // Refine the boundary right after the valid run.
+        if run_end < sample_points.len() {
+            let valid_x = sample_points[run_end - 1].0;
+            let invalid_x = sample_points[run_end].0;
+            if let Some((bx, by)) = refine_boundary(valid_x, invalid_x) {
+                current.push(r6p2([bx, by]));
+                let _ = by;
+            }
+            finish_segment(&mut segments, &mut current);
+            prev_y = None;
+        }
+    }
+    finish_segment(&mut segments, &mut current);
+    segments
 }
 
 fn finish_segment(segments: &mut Vec<Vec<[f64; 2]>>, current: &mut Vec<[f64; 2]>) {
